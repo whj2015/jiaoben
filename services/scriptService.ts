@@ -1,7 +1,7 @@
 import { UserScript, Language, AIProvider, ScriptVersion, CustomAIConfig } from '../types';
 import { validateFilename, validateScriptCode as validateCode } from '../utils/helpers';
 import { encryptText, decryptText } from '../utils/encryption';
-import { parseScriptMetadata } from '../utils/metadata';
+import { parseScriptMetadata, normalizeRunAt } from '../utils/metadata';
 import { 
   chromeStorageGet, 
   chromeStorageSet, 
@@ -199,13 +199,23 @@ export const createScriptFromCode = (code: string, id?: string): UserScript => {
     name: meta.name || '无标题脚本',
     description: meta.description || '',
     version: meta.version || '0.1',
-    match: meta.match.length > 0 ? meta.match : ['*://*/*'],
+    match: meta.match.length > 0 ? meta.match : (meta.include.length > 0 ? [] : ['*://*/*']),
     exclude: meta.exclude,
     code: code,
     enabled: true,
-    runAt: (meta.runAt as UserScript['runAt']) || 'document-idle',
+    runAt: normalizeRunAt(meta.runAt),
     updatedAt: Date.now(),
-    history: []
+    history: [],
+    namespace: meta.namespace,
+    include: meta.include.length > 0 ? meta.include : undefined,
+    excludeMatch: meta.excludeMatch.length > 0 ? meta.excludeMatch : undefined,
+    grant: meta.grant.length > 0 ? meta.grant : undefined,
+    require: meta.require.length > 0 ? meta.require : undefined,
+    resource: meta.resource.length > 0 ? meta.resource : undefined,
+    connect: meta.connect.length > 0 ? meta.connect : undefined,
+    noFrames: meta.noFrames || false,
+    icon: meta.icon,
+    homepage: meta.homepage
   };
 };
 

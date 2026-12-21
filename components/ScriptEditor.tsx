@@ -94,7 +94,7 @@ function parseDisplayMetadata(code: string): ParsedDisplayMeta {
     const value = parts.slice(1).join(' ').trim();
     if (key === 'name' && value) name = value;
     else if (key === 'version' && value) version = value;
-    else if (key === 'match' && value) matchCount++;
+    else if ((key === 'match' || key === 'include') && value) matchCount++;
   }
   return { name, version, matchCount, hasHeader: true };
 }

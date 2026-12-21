@@ -1,3 +1,8 @@
+export interface ScriptResource {
+  name: string;
+  url: string;
+}
+
 export interface UserScript {
   id: string;
   name: string;
@@ -10,6 +15,16 @@ export interface UserScript {
   runAt: 'document-start' | 'document-end' | 'document-idle';
   updatedAt: number;
   history?: ScriptVersion[];
+  namespace?: string;
+  include?: string[];
+  excludeMatch?: string[];
+  grant?: string[];
+  require?: string[];
+  resource?: ScriptResource[];
+  connect?: string[];
+  noFrames?: boolean;
+  icon?: string;
+  homepage?: string;
 }
 
 export interface ScriptVersion {
@@ -52,6 +67,22 @@ export interface ScriptMetadata {
   match: string[];
   exclude: string[];
   runAt?: string;
+  include: string[];
+  excludeMatch: string[];
+  grant: string[];
+  require: string[];
+  resource: ScriptResource[];
+  connect: string[];
+  noFrames?: boolean;
+  icon?: string;
+  icon64?: string;
+  homepage?: string;
+  supportURL?: string;
+  updateURL?: string;
+  downloadURL?: string;
+  license?: string;
+  localizedNames?: Record<string, string>;
+  localizedDescriptions?: Record<string, string>;
 }
 
 export interface TabInfo {

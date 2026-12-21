@@ -37,7 +37,7 @@
 ### 📜 强大的脚本管理
 
 - **全功能编辑器**：内置代码编辑器，支持行号、自动缩进、安全检测与快捷键
-- **标准 API 支持**：支持 `GM_setValue`, `GM_getValue`, `GM_log`, `GM_xmlhttpRequest` 等常用 API
+- **Tampermonkey 兼容**：支持 `@require` / `@resource` / `@connect` 等元数据指令与完整 GM API 家族，常见 `.user.js` 脚本可直接导入运行（详见下方兼容性说明）
 - **沙盒执行**：脚本在隔离环境中运行 (IIFE)，互不干扰
 - **版本控制**：自动保存脚本历史版本，随时对比与回滚
 
@@ -229,16 +229,57 @@ jiaoben/
 
 ---
 
-## 🔧 支持的 API
+## 🔧 Tampermonkey 兼容性
 
-EdgeGenius 支持以下 Tampermonkey/Greasemonkey 标准 API：
+EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容层，常见 `.user.js` 脚本可直接导入使用。
+
+### 支持的元数据指令
+
+| 指令 | 说明 |
+|------|------|
+| `@name` / `@name:xx` | 脚本名，支持本地化（默认优先中文） |
+| `@namespace` / `@version` / `@description` / `@author` | 基础信息 |
+| `@match` / `@include` | 匹配规则，支持 match pattern、glob 与 `/正则/` |
+| `@exclude` / `@exclude-match` | 排除规则，优先级高于匹配规则 |
+| `@grant` | 声明 GM API 权限（`GM_xmlhttpRequest` 为跨域请求的必要声明） |
+| `@require` | 外部库，注册时预取并按声明顺序内联执行 |
+| `@resource` | 静态资源，提供 `GM_getResourceText` / `GM_getResourceURL` |
+| `@connect` | 跨域目标域白名单；声明后未列出的域名会被拒绝 |
+| `@run-at` | `document-start` / `document-end` / `document-idle`，`document-body` 降级为 `document-end` |
+| `@noframes` | 只在顶层页面运行 |
+| `@icon` / `@homepage` / `@supportURL` / `@updateURL` / `@downloadURL` / `@license` | 解析并保留展示信息 |
+
+### 支持的 API
 
 | API | 说明 |
 |-----|------|
-| `GM_setValue(name, value)` | 存储数据到本地 |
-| `GM_getValue(name, defaultValue)` | 读取本地存储的数据 |
-| `GM_log(message)` | 输出日志到控制台 |
-| `GM_xmlhttpRequest(details)` | 发起跨域 HTTP 请求 |
+| `GM_info` | 脚本与运行环境信息（`scriptHandler` 为 `EdgeGenius`） |
+| `GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues` | 按脚本隔离的本地存储 |
+| `GM_addValueChangeListener` / `GM_removeValueChangeListener` | 值变更监听（同源跨标签页通过 `storage` 事件同步） |
+| `GM_xmlhttpRequest` / `GM.xmlHttpRequest` | 跨域请求，支持超时、取消、`responseType`（text/json/arraybuffer/blob） |
+| `GM_log` | 输出到控制台与扩展日志 |
+| `GM_addStyle` / `GM_addElement` | 注入样式与元素 |
+| `GM_openInTab` / `GM_setClipboard` / `GM_notification` | 页面交互能力 |
+| `GM_registerMenuCommand` / `GM_unregisterMenuCommand` | 注册菜单命令（当前仅登记，暂无菜单 UI） |
+| `GM_getResourceText` / `GM_getResourceURL` | 读取 `@resource` |
+| `GM_download` | 下载远程资源到本地 |
+| `GM.*` | 上述 API 的 Promise 版本（`getValue`、`setValue`、`xmlHttpRequest`、`notification` 等） |
+| `unsafeWindow` | 指向 `window`（脚本实际运行在隔离上下文） |
+
+### 安全边界
+
+- `GM_xmlhttpRequest` 采用「脚本实例 token + 一次性 nonce」调用链：token 由 background 在注册脚本时生成并写入包装代码，页面读不到；每次请求附带一次性 nonce，background 校验 token、nonce、脚本是否启用且匹配当前页面、是否 `@grant GM_xmlhttpRequest`、`@connect` 是否允许目标域，任一不满足即拒绝。
+- `@require` / `@resource` 在注册阶段预取并内联，运行时不需要 `eval`，也不会放宽 manifest CSP。
+- manifest 权限与 v3.5.0 保持一致（未新增权限）。
+
+### 已知差异
+
+- `GM_addValueChangeListener` 的跨域同步未实现，跨站点共享数据仍是按 origin 隔离的 `localStorage`。
+- `@run-at context-menu` 无对应时机，按 `document-idle` 处理；`@sandbox`、`GM_cookie` 未实现。
+- 未声明 `@match` / `@include` 的脚本仍按 `*://*/*` 运行（沿用旧版本行为），而 Tampermonkey 不会运行此类脚本。
+- `@grant` 仅用于 `GM_xmlhttpRequest` 的授权判定，其余 GM API 始终注入（与 Tampermonkey 的 `@grant none` 隐藏行为不同）。
+- `GM_registerMenuCommand` 只登记命令，扩展暂未提供命令菜单入口。
+- 使用 `executeScript` 回退注入时脚本运行在页面主世界（MAIN），隔离性弱于 `chrome.userScripts`，建议在扩展详情页启用「用户脚本」权限。
 
 ---
 
