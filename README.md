@@ -24,8 +24,8 @@
 | **自然语言生成** | 只需描述需求，AI 即可自动编写完整的用户脚本 |
 | **智能修改** | 支持在现有代码基础上进行增量修改，保留原有功能 |
 | **上下文感知** | AI 能感知当前浏览的网页 URL，生成针对特定站点的代码 |
-| **多模型支持** | 内置支持 Google Gemini (`gemini-2.5-flash`) 和 DeepSeek |
-| **流式输出** | 支持流式响应，实时显示 AI 生成的代码 |
+| **多模型支持** | 内置支持 Google Gemini (`gemini-helium`)、DeepSeek 与自定义 OpenAI 兼容接口 |
+| **流式输出** | 支持流式响应，实时显示 AI 生成的代码并提供差异审核 |
 
 ### ☁️ GitHub 云同步
 
@@ -36,11 +36,10 @@
 
 ### 📜 强大的脚本管理
 
-- **全功能编辑器**：内置代码编辑器，支持语法高亮
+- **全功能编辑器**：内置代码编辑器，支持行号、自动缩进、安全检测与快捷键
 - **标准 API 支持**：支持 `GM_setValue`, `GM_getValue`, `GM_log`, `GM_xmlhttpRequest` 等常用 API
 - **沙盒执行**：脚本在隔离环境中运行 (IIFE)，互不干扰
-- **版本控制**：自动保存脚本历史版本，随时回滚
-- **脚本日志**：内置日志查看器，方便调试
+- **版本控制**：自动保存脚本历史版本，随时对比与回滚
 
 ### 🌍 多语言支持
 
@@ -112,20 +111,11 @@
 
 ### AI 功能配置
 
-在使用 AI 功能之前，需要配置 API Key：
-
-1. 点击浏览器工具栏中的 EdgeGenius 图标打开扩展
-2. 进入 **设置 (Settings)** 页面
-3. 选择 AI 提供商 (**Google Gemini** 或 **DeepSeek**)
-4. 输入对应的 API Key 并保存
-
-> **🔒 安全提示**：API Key 仅存储在您的本地浏览器中，不会上传到任何第三方服务器。
-
-### 获取 API Key
+- **Google Gemini**：通过服务端 `server.ts` 读取环境变量 `GEMINI_API_KEY` 自动代理调用（在 `.env` 或部署平台的 Secrets 中配置即可）。
+- **DeepSeek / 自定义模型**：打开 **设置 (Settings)** 页面，选择对应提供商并填入 API Key。
 
 | 提供商 | 获取地址 |
 |--------|----------|
-| Google Gemini | [Google AI Studio](https://aistudio.google.com/app/apikey) |
 | DeepSeek | [DeepSeek 开放平台](https://platform.deepseek.com/) |
 
 ### GitHub 同步配置
@@ -196,23 +186,22 @@ jiaoben/
 │   ├── ScriptEditor.tsx    # 脚本编辑器
 │   ├── GitHubSync.tsx      # GitHub 同步组件
 │   ├── GitHubUserStatus.tsx # GitHub 用户状态
-│   ├── ScriptLogViewer.tsx # 脚本日志查看器
-│   ├── VirtualList.tsx     # 虚拟列表组件
 │   ├── Toast.tsx           # Toast 通知组件
 │   └── ErrorBoundary.tsx   # 错误边界
 ├── services/               # 业务逻辑服务
 │   ├── scriptService.ts    # 脚本管理服务
-│   ├── geminiService.ts    # AI 服务 (Gemini/DeepSeek)
+│   ├── geminiService.ts    # AI 服务 (Gemini 服务端代理/DeepSeek/Custom)
 │   ├── backgroundAI.ts     # 后台 AI 处理服务
 │   ├── githubAuth.ts       # GitHub 认证服务
 │   ├── githubRepo.ts       # GitHub 仓库操作服务
 │   ├── scriptImport.ts     # 脚本导入服务
-│   ├── scriptLogService.ts # 脚本日志服务
 │   └── extensionService.ts # 扩展服务
 ├── utils/                  # 工具函数
+│   ├── aiCode.ts          # AI 代码围栏清理与体积计算
 │   ├── i18n.tsx           # 国际化
 │   ├── helpers.ts         # 辅助函数
 │   ├── encryption.ts      # 加密工具
+│   ├── errors.ts          # 错误类型工具
 │   ├── simpleDiff.ts      # 文本对比
 │   ├── scriptSecurity.ts  # 脚本安全检查
 │   ├── metadata.ts        # 元数据解析
@@ -226,7 +215,8 @@ jiaoben/
 │   ├── en/                # English
 │   ├── ja/                # 日本語
 │   └── es/                # Español
-├── icons/                  # 扩展图标
+├── icons/                  # 扩展图标 (PNG)
+├── server.ts              # Express 服务端 (Gemini API 代理与静态托管)
 ├── types.ts               # TypeScript 类型定义
 ├── App.tsx                # 主应用组件
 ├── background.ts          # 后台脚本 (Service Worker)

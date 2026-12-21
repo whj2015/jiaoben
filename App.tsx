@@ -7,19 +7,17 @@ import GitHubSync from './components/GitHubSync';
 import { ToastProvider, useToast } from './components/Toast';
 import { 
   ViewState, UserScript, Language, AIProvider, CustomAIConfig,
-  GitHubUser, GitHubAuthState, SyncProgress, SyncResult, AIGenerationStatus
+  GitHubUser, SyncProgress, SyncResult, AIGenerationStatus
 } from './types';
 import { CheckCircle, Eye, EyeOff, AlertTriangle, Globe, Bot, Database, Upload, Download, Github, Cloud, Key, ExternalLink, Check, X, Loader2 } from 'lucide-react';
 import { 
-  getStoredApiKey, setStoredApiKey, 
   getStoredDeepSeekKey, setStoredDeepSeekKey,
   getStoredAIProvider, setStoredAIProvider,
   getStoredCustomAIConfig, setStoredCustomAIConfig,
   exportBackup, importScripts
 } from './services/scriptService';
 import { 
-  getGitHubSession, logoutGitHub, getStoredToken, setStoredToken, 
-  hasGitHubCredentials, loginWithToken
+  getGitHubSession, logoutGitHub, getStoredToken, loginWithToken
 } from './services/githubAuth';
 import { 
   checkRepoExists, createScriptRepo, getRepoContents, getFileContent, uploadAllScripts
@@ -158,7 +156,6 @@ const AIGenerationIndicator: React.FC<{ onViewScript?: () => void }> = ({ onView
 
 interface SettingsViewProps {
   gitHubUser: GitHubUser | null;
-  gitHubAuthState: GitHubAuthState;
   syncProgress: SyncProgress | null;
   syncResult: SyncResult | null;
   showSyncModal: boolean;
@@ -170,7 +167,6 @@ interface SettingsViewProps {
 
 const SettingsView: React.FC<SettingsViewProps> = ({
   gitHubUser,
-  gitHubAuthState,
   syncProgress,
   syncResult,
   showSyncModal,
@@ -178,7 +174,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   onGitHubLogout,
   onStartSync
 }) => {
-  const [googleKey, setGoogleKey] = useState('');
   const [deepseekKey, setDeepseekKey] = useState('');
   const [provider, setProvider] = useState<AIProvider>(AIProvider.GOOGLE);
   const [showKey, setShowKey] = useState(false);
@@ -187,24 +182,20 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   const [showGitHubToken, setShowGitHubToken] = useState(false);
   const [isValidating, setIsValidating] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
-  const [hasCredentials, setHasCredentials] = useState(false);
   const [customConfig, setCustomConfig] = useState<CustomAIConfig>({ apiUrl: '', apiKey: '', model: '' });
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const { t, language, setLanguage } = useTranslation();
   const { showToast } = useToast();
 
   useEffect(() => {
-    getStoredApiKey().then(setGoogleKey);
     getStoredDeepSeekKey().then(setDeepseekKey);
     getStoredAIProvider().then(setProvider);
-    hasGitHubCredentials().then(setHasCredentials);
     getStoredToken().then(token => setGitHubToken(token));
     getStoredCustomAIConfig().then(config => setCustomConfig(config));
   }, []);
 
   const handleSaveKeys = async () => {
     setSaveStatus('saving');
-    await setStoredApiKey(googleKey.trim());
     await setStoredDeepSeekKey(deepseekKey.trim());
     await setStoredAIProvider(provider);
     await setStoredCustomAIConfig(customConfig);
@@ -225,7 +216,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({
 
     try {
       await loginWithToken(gitHubToken.trim());
-      setHasCredentials(true);
       onGitHubLoginSuccess();
     } catch (err) {
       setLoginError(err instanceof Error ? err.message : t('gitHubTokenInvalid'));
@@ -314,45 +304,38 @@ const SettingsView: React.FC<SettingsViewProps> = ({
                 <p className="text-[10px] text-purple-600">{t('customAIGuide')}</p>
               </div>
             </div>
+          ) : provider === AIProvider.GOOGLE ? (
+            <div className="p-3 bg-blue-50/70 rounded-lg border border-blue-100 flex items-start gap-2">
+              <CheckCircle size={15} className="text-blue-600 shrink-0 mt-0.5" />
+              <p className="text-[11px] text-blue-700 leading-4">
+                Google Gemini is managed automatically through the app server. No key configuration is needed here.
+              </p>
+            </div>
           ) : (
             <div className="space-y-3">
               <div className="relative">
                  <input
                    type={showKey ? "text" : "password"}
-                   value={provider === AIProvider.GOOGLE ? googleKey : deepseekKey}
-                   onChange={(e) => provider === AIProvider.GOOGLE ? setGoogleKey(e.target.value) : setDeepseekKey(e.target.value)}
-                   placeholder={provider === AIProvider.GOOGLE ? t('apiKeyPlaceholder') : t('deepseekKeyPlaceholder')}
+                   value={deepseekKey}
+                   onChange={(e) => setDeepseekKey(e.target.value)}
+                   placeholder={t('deepseekKeyPlaceholder')}
                    className="w-full pl-3 pr-10 py-2.5 text-xs border border-slate-300 rounded-lg focus:ring-2 focus:ring-indigo-100 focus:border-indigo-500 outline-none transition-all"
                  />
                  <button onClick={() => setShowKey(!showKey)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600">
                    {showKey ? <EyeOff size={16} /> : <Eye size={16} />}
                  </button>
               </div>
-              {provider === AIProvider.GOOGLE ? (
-                <div className="p-2.5 bg-blue-50 rounded-lg border border-blue-100 flex items-center justify-between">
-                  <p className="text-[10px] text-blue-600">{t('geminiKeyGuide')}</p>
-                  <a
-                    href="https://aistudio.google.com/apikey"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[10px] text-blue-600 hover:underline flex items-center gap-0.5 shrink-0 ml-2"
-                  >
-                    {t('getKey')} <ExternalLink size={10} />
-                  </a>
-                </div>
-              ) : (
-                <div className="p-2.5 bg-green-50 rounded-lg border border-green-100 flex items-center justify-between">
-                  <p className="text-[10px] text-green-600">{t('deepseekKeyGuide')}</p>
-                  <a
-                    href="https://platform.deepseek.com/api_keys"
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-[10px] text-green-600 hover:underline flex items-center gap-0.5 shrink-0 ml-2"
-                  >
-                    {t('getKey')} <ExternalLink size={10} />
-                  </a>
-                </div>
-              )}
+              <div className="p-2.5 bg-green-50 rounded-lg border border-green-100 flex items-center justify-between">
+                <p className="text-[10px] text-green-600">{t('deepseekKeyGuide')}</p>
+                <a
+                  href="https://platform.deepseek.com/api_keys"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="text-[10px] text-green-600 hover:underline flex items-center gap-0.5 shrink-0 ml-2"
+                >
+                  {t('getKey')} <ExternalLink size={10} />
+                </a>
+              </div>
             </div>
           )}
           
@@ -550,7 +533,6 @@ const MainApp: React.FC = () => {
   const [view, setView] = useState<ViewState>(ViewState.LIST);
   const [editingScript, setEditingScript] = useState<UserScript | null>(null);
   const [gitHubUser, setGitHubUser] = useState<GitHubUser | null>(null);
-  const [gitHubAuthState, setGitHubAuthState] = useState<GitHubAuthState>(GitHubAuthState.UNAUTHENTICATED);
   const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
   const [syncResult, setSyncResult] = useState<SyncResult | null>(null);
   const [showSyncModal, setShowSyncModal] = useState(false);
@@ -561,7 +543,6 @@ const MainApp: React.FC = () => {
         const session = await getGitHubSession();
         if (session && session.user) {
           setGitHubUser(session.user);
-          setGitHubAuthState(GitHubAuthState.AUTHENTICATED);
         }
       } catch (error) {
         console.error('Failed to check GitHub session:', error);
@@ -579,11 +560,9 @@ const MainApp: React.FC = () => {
         const session = await getGitHubSession();
         if (session && session.user) {
           setGitHubUser(session.user);
-          setGitHubAuthState(GitHubAuthState.AUTHENTICATED);
         }
       } catch (error) {
         console.error('Failed to get GitHub session after login:', error);
-        setGitHubAuthState(GitHubAuthState.ERROR);
       }
     };
     checkSession();
@@ -593,7 +572,6 @@ const MainApp: React.FC = () => {
     try {
       await logoutGitHub();
       setGitHubUser(null);
-      setGitHubAuthState(GitHubAuthState.UNAUTHENTICATED);
       setSyncProgress(null);
       setSyncResult(null);
       setShowSyncModal(false);
@@ -721,12 +699,18 @@ const MainApp: React.FC = () => {
       />
       <main className="flex-1 overflow-hidden relative">
         {view === ViewState.LIST && <ScriptList onEdit={handleEdit} />}
-        {view === ViewState.EDITOR && <ScriptEditor initialScript={editingScript} onSave={() => setView(ViewState.LIST)} onCancel={() => setView(ViewState.LIST)} />}
+        {view === ViewState.EDITOR && (
+          <ScriptEditor
+            initialScript={editingScript}
+            onSave={() => setView(ViewState.LIST)}
+            onCancel={() => setView(ViewState.LIST)}
+            onOpenSettings={() => setView(ViewState.SETTINGS)}
+          />
+        )}
         {view === ViewState.SETTINGS && (
           <div className="h-full overflow-y-auto">
             <SettingsView 
               gitHubUser={gitHubUser}
-              gitHubAuthState={gitHubAuthState}
               syncProgress={syncProgress}
               syncResult={syncResult}
               showSyncModal={showSyncModal}
@@ -738,7 +722,7 @@ const MainApp: React.FC = () => {
           </div>
         )}
       </main>
-      <AIGenerationIndicator onViewScript={handleViewGeneratingScript} />
+      {view !== ViewState.EDITOR && <AIGenerationIndicator onViewScript={handleViewGeneratingScript} />}
     </div>
   );
 };

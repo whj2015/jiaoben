@@ -206,5 +206,3 @@ export function clearCache(): void {
 export function getRedirectUriForDisplay(): string {
   return '使用 Personal Access Token 认证';
 }
-
-export { getStoredClientId, setStoredClientId } from './githubOAuth';

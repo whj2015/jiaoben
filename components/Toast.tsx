@@ -210,7 +210,7 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setConfirmState({
       isOpen: true,
       message,
-      onConfirm,
+      onConfirm: (checked) => onConfirm(Boolean(checked)),
       onCancel,
       optionLabel
     });

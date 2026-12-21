@@ -1,8 +1,8 @@
 // background.ts
 // 该文件在 Service Worker 环境中运行
 
-import { GoogleGenAI } from "@google/genai";
 import { decryptText, getDeviceKeyForServiceWorker } from './utils/encryption';
+import { stripMarkdownCodeFences } from './utils/aiCode';
 import { AIGenerationStatus, AIGenerationTask, CustomAIConfig } from './types';
 
 const GM_XHR_REQUEST = 'EG_GM_xhr_request';
@@ -231,20 +231,6 @@ function validateApiKey(apiKey: string): boolean {
   return true;
 }
 
-async function getStoredApiKey(): Promise<string> {
-  try {
-    const result = await chrome.storage.local.get(['gemini_api_key']);
-    const encrypted = result.gemini_api_key || (await chrome.storage.sync.get(['gemini_api_key'])).gemini_api_key || '';
-    if (encrypted) {
-      await getDeviceKeyForServiceWorker();
-      return await decryptText(encrypted);
-    }
-    return '';
-  } catch {
-    return '';
-  }
-}
-
 async function getStoredDeepSeekKey(): Promise<string> {
   try {
     const result = await chrome.storage.local.get(['deepseek_api_key']);
@@ -381,37 +367,88 @@ function getTaskStatus(task: AIGenerationTask | null): AIGenerationStatus {
 }
 
 async function callGeminiStream(
-  apiKey: string,
   systemInstruction: string,
   userContent: string,
   onChunk: (text: string) => void,
   signal: AbortSignal
 ): Promise<void> {
-  const ai = new GoogleGenAI({ apiKey: apiKey });
-  const model = 'gemini-2.5-flash';
+  const isHttpOrigin =
+    typeof location !== 'undefined' &&
+    (location.protocol === 'http:' || location.protocol === 'https:');
 
-  const result = await ai.models.generateContentStream({
-    model: model,
-    contents: userContent,
-    config: {
-      systemInstruction: systemInstruction,
-      maxOutputTokens: MAX_OUTPUT_TOKENS
-    }
+  if (!isHttpOrigin) {
+    throw new Error('Gemini runs via the EdgeGenius server. Please open the web app or switch to DeepSeek / Custom provider in standalone extension mode.');
+  }
+
+  const response = await fetch('/api/gemini/stream', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      input: userContent,
+      systemInstruction
+    }),
+    signal
   });
 
+  if (!response.ok) {
+    let message = `Gemini API Error: ${response.status} ${response.statusText}`;
+    try {
+      const errJson = await response.json();
+      if (errJson?.error) message = String(errJson.error);
+    } catch {
+      const errText = await response.text().catch(() => '');
+      if (errText) message = errText;
+    }
+    throw new Error(message);
+  }
+
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error('No response body');
+  }
+
+  const decoder = new TextDecoder();
+  let buffer = '';
   let totalLength = 0;
-  for await (const chunk of result) {
+
+  while (true) {
     if (signal.aborted) {
       throw new Error('Aborted');
     }
-    const text = chunk.text;
-    if (text) {
-      if (totalLength + text.length > MAX_RESPONSE_LENGTH) {
-        onChunk(text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
-        break;
+    const { done, value } = await reader.read();
+    if (done) break;
+
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/);
+    buffer = lines.pop() ?? '';
+
+    for (const line of lines) {
+      const trimmed = line.trim();
+      if (!trimmed.startsWith('data:')) continue;
+      const data = trimmed.slice(5).trim();
+      if (!data) continue;
+      if (data === '[DONE]') return;
+
+      let parsed: { text?: string; error?: string } | null = null;
+      try {
+        parsed = JSON.parse(data);
+      } catch {
+        continue;
       }
-      onChunk(text);
-      totalLength += text.length;
+
+      if (parsed?.error) {
+        throw new Error(String(parsed.error));
+      }
+
+      const text = parsed?.text;
+      if (text) {
+        if (totalLength + text.length > MAX_RESPONSE_LENGTH) {
+          onChunk(text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
+          return;
+        }
+        onChunk(text);
+        totalLength += text.length;
+      }
     }
   }
 }
@@ -502,20 +539,20 @@ async function executeAIGeneration(task: AIGenerationTask): Promise<void> {
 
   let apiKey = '';
   let customConfig: CustomAIConfig | null = null;
-  if (provider === 'GOOGLE') {
-    apiKey = await getStoredApiKey();
-  } else if (provider === 'CUSTOM') {
+  if (provider === 'CUSTOM') {
     customConfig = await getStoredCustomAIConfig();
     apiKey = customConfig.apiKey;
     if (!customConfig.apiUrl || !isValidHttpUrl(customConfig.apiUrl.trim())) {
       throw new Error('Invalid custom API URL');
     }
-  } else {
+    if (!validateApiKey(apiKey)) {
+      throw new Error('MISSING_API_KEY');
+    }
+  } else if (provider !== 'GOOGLE') {
     apiKey = await getStoredDeepSeekKey();
-  }
-
-  if (!validateApiKey(apiKey)) {
-    throw new Error('MISSING_API_KEY');
+    if (!validateApiKey(apiKey)) {
+      throw new Error('MISSING_API_KEY');
+    }
   }
 
   const sanitizedRequirement = sanitizeUserInput(task.requirement);
@@ -598,7 +635,7 @@ async function executeAIGeneration(task: AIGenerationTask): Promise<void> {
   };
 
   if (provider === 'GOOGLE') {
-    await callGeminiStream(apiKey, systemPrompt, userContent, onChunk, signal);
+    await callGeminiStream(systemPrompt, userContent, onChunk, signal);
   } else if (provider === 'CUSTOM' && customConfig) {
     await callOpenAICompatibleStream(
       customConfig.apiUrl.trim(),
@@ -655,6 +692,7 @@ async function startAIGeneration(
   executeAIGeneration(currentTask)
     .then(async () => {
       if (currentTask) {
+        currentTask.generatedCode = stripMarkdownCodeFences(currentTask.generatedCode);
         currentTask.status = 'completed';
         currentTask.progress = '生成完成';
         await saveGenerationTask(currentTask);
@@ -663,7 +701,7 @@ async function startAIGeneration(
     .catch(async (error) => {
       if (currentTask) {
         currentTask.status = 'error';
-        currentTask.error = error instanceof Error ? (error.message === 'MISSING_API_KEY' ? '缺少 API Key' : error.message) : String(error);
+        currentTask.error = error instanceof Error ? (error.message === 'MISSING_API_KEY' ? 'MISSING_API_KEY' : error.message) : String(error);
         currentTask.progress = '生成失败';
         await saveGenerationTask(currentTask);
       }

@@ -1,5 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
-import { getStoredApiKey, getStoredDeepSeekKey, getStoredAIProvider, getStoredCustomAIConfig } from "./scriptService";
+import { getStoredDeepSeekKey, getStoredAIProvider, getStoredCustomAIConfig } from "./scriptService";
 import { AIProvider, CustomAIConfig } from "../types";
 
 // 常量定义
@@ -43,86 +42,120 @@ function sanitizeUserInput(input: string): string {
 
 // escapeHtmlInCode function removed as it was unused
 
-const callGeminiStream = async (
-  apiKey: string,
+const callGeminiServerStream = async (
   systemInstruction: string,
   userContent: string,
-  onChunk: (text: string) => void
+  onChunk: (text: string) => void,
+  signal?: AbortSignal
 ): Promise<void> => {
   try {
-    const ai = new GoogleGenAI({ apiKey: apiKey });
-    const model = 'gemini-2.5-flash';
+    if (signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
 
-    const result = await withTimeout(
-      ai.models.generateContentStream({
-        model: model,
-        contents: userContent,
-        config: {
-          systemInstruction: systemInstruction,
-          maxOutputTokens: MAX_OUTPUT_TOKENS
-        }
+    const response = await withTimeout(
+      fetch('/api/gemini/stream', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({
+          input: userContent,
+          systemInstruction
+        }),
+        signal
       }),
       REQUEST_TIMEOUT
     );
 
-    let totalLength = 0;
-    for await (const chunk of result) {
-      const text = chunk.text;
-      if (text) {
-        if (totalLength + text.length > MAX_RESPONSE_LENGTH) {
-          onChunk(text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
-          break;
+    if (!response.ok) {
+      let errorMessage = `Gemini API Error: ${response.status} ${response.statusText}`;
+      try {
+        const errJson = await response.json();
+        if (errJson?.error) {
+          errorMessage = String(errJson.error);
+        } else if (errJson?.message) {
+          errorMessage = String(errJson.message);
         }
-        onChunk(text);
-        totalLength += text.length;
+      } catch {
+        const errText = await response.text().catch(() => '');
+        if (errText) errorMessage = errText;
+      }
+      throw new Error(errorMessage);
+    }
+
+    const reader = response.body?.getReader();
+    if (!reader) {
+      throw new Error('No response body');
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let totalLength = 0;
+
+    while (true) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
+      const { done, value } = await reader.read();
+      if (done) break;
+
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split(/\r?\n/);
+      buffer = lines.pop() ?? '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith('data:')) continue;
+        const data = trimmed.slice(5).trim();
+        if (!data) continue;
+        if (data === '[DONE]') return;
+
+        let parsed: { text?: string; error?: string } | null = null;
+        try {
+          parsed = JSON.parse(data);
+        } catch {
+          continue;
+        }
+
+        if (parsed?.error) {
+          throw new Error(String(parsed.error));
+        }
+
+        const text = parsed?.text;
+        if (text) {
+          if (totalLength + text.length > MAX_RESPONSE_LENGTH) {
+            onChunk(text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
+            return;
+          }
+          onChunk(text);
+          totalLength += text.length;
+        }
+      }
+    }
+
+    const trailing = buffer.trim();
+    if (trailing.startsWith('data:')) {
+      const data = trailing.slice(5).trim();
+      if (data && data !== '[DONE]') {
+        try {
+          const parsed = JSON.parse(data) as { text?: string; error?: string };
+          if (parsed.error) throw new Error(String(parsed.error));
+          if (parsed.text && totalLength < MAX_RESPONSE_LENGTH) {
+            onChunk(parsed.text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
+          }
+        } catch (err) {
+          if (err instanceof Error && err.message && !(err instanceof SyntaxError)) {
+            throw err;
+          }
+        }
       }
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
     console.error('[GeminiService] Stream error:', error);
-    if (error instanceof TimeoutError) {
-      throw new Error('AI request timeout');
-    }
-    throw error;
-  }
-};
-
-const callGeminiChatStream = async (
-  apiKey: string,
-  systemInstruction: string,
-  message: string,
-  onChunk: (text: string) => void
-): Promise<void> => {
-  try {
-    const ai = new GoogleGenAI({ apiKey: apiKey });
-    const model = 'gemini-2.5-flash';
-
-    const chat = ai.chats.create({
-      model: model,
-      config: {
-        systemInstruction: systemInstruction,
-        maxOutputTokens: MAX_OUTPUT_TOKENS
-      }
-    });
-
-    const result = await withTimeout(
-      chat.sendMessageStream({ message: message }),
-      REQUEST_TIMEOUT
-    );
-
-    let totalLength = 0;
-    for await (const chunk of result) {
-      const text = chunk.text;
-      if (text) {
-        if (totalLength + text.length > MAX_RESPONSE_LENGTH) {
-          onChunk(text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
-          break;
-        }
-        onChunk(text);
-        totalLength += text.length;
-      }
-    }
-  } catch (error) {
-    console.error('[GeminiService] Chat stream error:', error);
     if (error instanceof TimeoutError) {
       throw new Error('AI request timeout');
     }
@@ -134,7 +167,8 @@ const callDeepSeekStream = async (
   apiKey: string,
   systemInstruction: string,
   userContent: string | { role: string, content: string }[],
-  onChunk: (text: string) => void
+  onChunk: (text: string) => void,
+  signal?: AbortSignal
 ): Promise<void> => {
   try {
     const messages: Array<{ role: string; content: string }> = [];
@@ -160,7 +194,8 @@ const callDeepSeekStream = async (
           messages: messages,
           stream: true,
           max_tokens: 8192
-        })
+        }),
+        signal
       }),
       REQUEST_TIMEOUT
     );
@@ -178,6 +213,9 @@ const callDeepSeekStream = async (
 
     let totalLength = 0;
     while (true) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       const { done, value } = await reader.read();
       if (done) break;
       
@@ -206,6 +244,9 @@ const callDeepSeekStream = async (
       }
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
     console.error('[DeepSeekService] Stream error:', error);
     if (error instanceof TimeoutError) {
       throw new Error('AI request timeout');
@@ -218,7 +259,8 @@ const callCustomAIStream = async (
   config: CustomAIConfig,
   systemInstruction: string,
   userContent: string | { role: string, content: string }[],
-  onChunk: (text: string) => void
+  onChunk: (text: string) => void,
+  signal?: AbortSignal
 ): Promise<void> => {
   try {
     const messages: Array<{ role: string; content: string }> = [];
@@ -249,7 +291,8 @@ const callCustomAIStream = async (
           messages: messages,
           stream: true,
           max_tokens: MAX_OUTPUT_TOKENS
-        })
+        }),
+        signal
       }),
       REQUEST_TIMEOUT
     );
@@ -267,6 +310,9 @@ const callCustomAIStream = async (
 
     let totalLength = 0;
     while (true) {
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError');
+      }
       const { done, value } = await reader.read();
       if (done) break;
       
@@ -295,6 +341,9 @@ const callCustomAIStream = async (
       }
     }
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
     console.error('[CustomAIService] Stream error:', error);
     if (error instanceof TimeoutError) {
       throw new Error('AI request timeout');
@@ -307,7 +356,8 @@ export const generateScriptWithAI = async (
   requirement: string,
   onChunk: (text: string) => void,
   currentCode?: string,
-  contextUrl?: string
+  contextUrl?: string,
+  signal?: AbortSignal
 ): Promise<void> => {
   try {
     const sanitizedRequirement = sanitizeUserInput(requirement);
@@ -320,22 +370,17 @@ export const generateScriptWithAI = async (
     let apiKey = '';
     let customConfig: CustomAIConfig | null = null;
     
-    if (provider === AIProvider.GOOGLE) {
-      apiKey = await getStoredApiKey();
-      if (!apiKey) apiKey = process.env.API_KEY || "";
-    } else if (provider === AIProvider.DEEPSEEK) {
+    if (provider === AIProvider.DEEPSEEK) {
       apiKey = await getStoredDeepSeekKey();
+      if (!validateApiKey(apiKey)) {
+        throw new Error("MISSING_API_KEY");
+      }
     } else if (provider === AIProvider.CUSTOM) {
       customConfig = await getStoredCustomAIConfig();
       apiKey = customConfig.apiKey;
-    }
-
-    if (provider !== AIProvider.CUSTOM && !validateApiKey(apiKey)) {
-      throw new Error("MISSING_API_KEY");
-    }
-    
-    if (provider === AIProvider.CUSTOM && (!customConfig || !customConfig.apiUrl || !customConfig.apiKey)) {
-      throw new Error("MISSING_API_KEY");
+      if (!customConfig || !customConfig.apiUrl || !customConfig.apiKey) {
+        throw new Error("MISSING_API_KEY");
+      }
     }
 
     let systemPrompt = `你是一位精通 UserScript (Tampermonkey/Violentmonkey) 的 JavaScript 开发专家。
@@ -417,14 +462,17 @@ export const generateScriptWithAI = async (
     }
 
     if (provider === AIProvider.GOOGLE) {
-      await callGeminiStream(apiKey, systemPrompt, userContent, onChunk);
+      await callGeminiServerStream(systemPrompt, userContent, onChunk, signal);
     } else if (provider === AIProvider.CUSTOM && customConfig) {
-      await callCustomAIStream(customConfig, systemPrompt, userContent, onChunk);
+      await callCustomAIStream(customConfig, systemPrompt, userContent, onChunk, signal);
     } else {
-      await callDeepSeekStream(apiKey, systemPrompt, userContent, onChunk);
+      await callDeepSeekStream(apiKey, systemPrompt, userContent, onChunk, signal);
     }
 
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
     console.error("[AIService] Generation Error:", error);
     throw error;
   }
@@ -432,7 +480,8 @@ export const generateScriptWithAI = async (
 
 export const streamChatResponse = async (
   message: string,
-  onChunk: (text: string) => void
+  onChunk: (text: string) => void,
+  signal?: AbortSignal
 ): Promise<void> => {
   try {
     const sanitizedMessage = sanitizeUserInput(message);
@@ -445,35 +494,33 @@ export const streamChatResponse = async (
     let apiKey = '';
     let customConfig: CustomAIConfig | null = null;
     
-    if (provider === AIProvider.GOOGLE) {
-      apiKey = await getStoredApiKey();
-      if (!apiKey) apiKey = process.env.API_KEY || "";
-    } else if (provider === AIProvider.DEEPSEEK) {
+    if (provider === AIProvider.DEEPSEEK) {
       apiKey = await getStoredDeepSeekKey();
+      if (!validateApiKey(apiKey)) {
+        throw new Error("MISSING_API_KEY");
+      }
     } else if (provider === AIProvider.CUSTOM) {
       customConfig = await getStoredCustomAIConfig();
       apiKey = customConfig.apiKey;
-    }
-
-    if (provider !== AIProvider.CUSTOM && !validateApiKey(apiKey)) {
-      throw new Error("MISSING_API_KEY");
-    }
-    
-    if (provider === AIProvider.CUSTOM && (!customConfig || !customConfig.apiUrl || !customConfig.apiKey)) {
-      throw new Error("MISSING_API_KEY");
+      if (!customConfig || !customConfig.apiUrl || !customConfig.apiKey) {
+        throw new Error("MISSING_API_KEY");
+      }
     }
 
     const systemInstruction = "你是一个浏览器扩展管理器中的智能 AI 助手。请使用中文协助用户完成网页浏览任务、总结内容、解释脚本代码或回答技术问题。";
 
     if (provider === AIProvider.GOOGLE) {
-      await callGeminiChatStream(apiKey, systemInstruction, sanitizedMessage, onChunk);
+      await callGeminiServerStream(systemInstruction, sanitizedMessage, onChunk, signal);
     } else if (provider === AIProvider.CUSTOM && customConfig) {
-      await callCustomAIStream(customConfig, systemInstruction, sanitizedMessage, onChunk);
+      await callCustomAIStream(customConfig, systemInstruction, sanitizedMessage, onChunk, signal);
     } else {
-      await callDeepSeekStream(apiKey, systemInstruction, sanitizedMessage, onChunk);
+      await callDeepSeekStream(apiKey, systemInstruction, sanitizedMessage, onChunk, signal);
     }
 
   } catch (error) {
+    if (error instanceof Error && error.name === 'AbortError') {
+      throw error;
+    }
     console.error("[AIService] Chat Error:", error);
     throw error;
   }

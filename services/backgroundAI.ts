@@ -1,5 +1,6 @@
 import { AIGenerationStatus } from '../types';
 import { generateScriptWithAI } from './geminiService';
+import { stripMarkdownCodeFences } from '../utils/aiCode';
 
 const isExtensionRuntime =
   typeof chrome !== 'undefined' &&
@@ -8,6 +9,8 @@ const isExtensionRuntime =
 
 let webTask: AIGenerationStatus | null = null;
 let webGenerationCancelled = false;
+let webAbortController: AbortController | null = null;
+let webRawOutput = '';
 
 function getWebStatus(): AIGenerationStatus {
   if (!webTask) {
@@ -55,6 +58,8 @@ export async function startAIGeneration(
   }
 
   webGenerationCancelled = false;
+  webRawOutput = '';
+  webAbortController = new AbortController();
   webTask = {
     isGenerating: true,
     scriptId,
@@ -63,28 +68,42 @@ export async function startAIGeneration(
     generatedCode: ''
   };
 
+  const controller = webAbortController;
+
   generateScriptWithAI(
     requirement,
     (chunk) => {
       if (webGenerationCancelled || !webTask) return;
-      webTask.generatedCode = (webTask.generatedCode || '') + chunk;
-      webTask.progress = `AI 正在生成... (${webTask.generatedCode.split('\n').length} 行)`;
+      webRawOutput += chunk;
+      const cleaned = stripMarkdownCodeFences(webRawOutput);
+      webTask.generatedCode = cleaned;
+      webTask.progress = `AI 正在生成... (${cleaned.split('\n').length} 行)`;
     },
     currentCode,
-    contextUrl
+    contextUrl,
+    controller.signal
   )
     .then(() => {
       if (!webGenerationCancelled && webTask) {
+        webTask.generatedCode = stripMarkdownCodeFences(webRawOutput);
         webTask.isGenerating = false;
         webTask.progress = '生成完成';
       }
     })
     .catch((error: unknown) => {
-      if (!webGenerationCancelled && webTask) {
+      if (webGenerationCancelled || (error instanceof Error && error.name === 'AbortError')) {
+        return;
+      }
+      if (webTask) {
         const message = error instanceof Error ? error.message : String(error);
         webTask.isGenerating = false;
         webTask.error = message === 'MISSING_API_KEY' ? 'MISSING_API_KEY' : message;
         webTask.progress = '生成失败';
+      }
+    })
+    .finally(() => {
+      if (webAbortController === controller) {
+        webAbortController = null;
       }
     });
 
@@ -103,6 +122,10 @@ export async function cancelAIGeneration(): Promise<AIGenerationStatus> {
     return sendMessage<AIGenerationStatus>('AI_GENERATE_CANCEL');
   }
   webGenerationCancelled = true;
+  if (webAbortController) {
+    webAbortController.abort();
+    webAbortController = null;
+  }
   if (webTask) {
     webTask.isGenerating = false;
     webTask.error = '用户取消';
@@ -118,6 +141,7 @@ export async function completeAIGeneration(): Promise<AIGenerationStatus> {
   const status = getWebStatus();
   if (webTask && !webTask.isGenerating) {
     webTask = null;
+    webRawOutput = '';
   }
   return status;
 }
