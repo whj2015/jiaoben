@@ -1,3 +1,5 @@
+import { chromeStorageGet, chromeStorageSet, chromeStorageRemove } from '../utils/chromeApi';
+
 export interface ScriptLog {
   id: string;
   scriptId: string;
@@ -18,10 +20,8 @@ export function generateLogId(): string {
 
 export async function getScriptLogs(scriptId?: string): Promise<ScriptLog[]> {
   try {
-    const stored = localStorage.getItem(LOG_STORAGE_KEY);
-    if (!stored) return [];
-    
-    const logs: ScriptLog[] = JSON.parse(stored);
+    const result = await chromeStorageGet<ScriptLog[]>([LOG_STORAGE_KEY]);
+    const logs = Array.isArray(result[LOG_STORAGE_KEY]) ? result[LOG_STORAGE_KEY] : [];
     if (scriptId) {
       return logs.filter(log => log.scriptId === scriptId);
     }
@@ -33,16 +33,16 @@ export async function getScriptLogs(scriptId?: string): Promise<ScriptLog[]> {
 
 export async function addScriptLog(log: Omit<ScriptLog, 'id'>): Promise<void> {
   try {
-    const stored = localStorage.getItem(LOG_STORAGE_KEY);
-    let logs: ScriptLog[] = stored ? JSON.parse(stored) : [];
-    
+    const result = await chromeStorageGet<ScriptLog[]>([LOG_STORAGE_KEY]);
+    let logs: ScriptLog[] = Array.isArray(result[LOG_STORAGE_KEY]) ? result[LOG_STORAGE_KEY] : [];
+
     const newLog: ScriptLog = {
       ...log,
       id: generateLogId()
     };
-    
+
     logs.unshift(newLog);
-    
+
     if (logs.length > MAX_TOTAL_LOGS) {
       const scriptLogs = new Map<string, ScriptLog[]>();
       for (const l of logs) {
@@ -54,15 +54,15 @@ export async function addScriptLog(log: Omit<ScriptLog, 'id'>): Promise<void> {
           scriptLogList.push(l);
         }
       }
-      
+
       logs = [];
       for (const scriptLogList of scriptLogs.values()) {
         logs.push(...scriptLogList);
       }
       logs.sort((a, b) => b.timestamp - a.timestamp);
     }
-    
-    localStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(logs));
+
+    await chromeStorageSet({ [LOG_STORAGE_KEY]: logs });
   } catch (error) {
     console.error('[ScriptLogService] Failed to add log:', error);
   }
@@ -71,14 +71,12 @@ export async function addScriptLog(log: Omit<ScriptLog, 'id'>): Promise<void> {
 export async function clearScriptLogs(scriptId?: string): Promise<void> {
   try {
     if (scriptId) {
-      const stored = localStorage.getItem(LOG_STORAGE_KEY);
-      if (!stored) return;
-      
-      const logs: ScriptLog[] = JSON.parse(stored);
+      const result = await chromeStorageGet<ScriptLog[]>([LOG_STORAGE_KEY]);
+      const logs = Array.isArray(result[LOG_STORAGE_KEY]) ? result[LOG_STORAGE_KEY] : [];
       const filtered = logs.filter(log => log.scriptId !== scriptId);
-      localStorage.setItem(LOG_STORAGE_KEY, JSON.stringify(filtered));
+      await chromeStorageSet({ [LOG_STORAGE_KEY]: filtered });
     } else {
-      localStorage.removeItem(LOG_STORAGE_KEY);
+      await chromeStorageRemove([LOG_STORAGE_KEY]);
     }
   } catch (error) {
     console.error('[ScriptLogService] Failed to clear logs:', error);

@@ -9,11 +9,23 @@ interface GitHubUserStatusProps {
   onOpenSettings?: () => void;
 }
 
+const safeHttpUrl = (url?: string): string | undefined => {
+  if (!url) return undefined;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onOpenSettings }) => {
   const { t } = useTranslation();
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
+  const safeAvatarUrl = safeHttpUrl(user.avatar_url);
+  const safeProfileUrl = safeHttpUrl(user.html_url) || 'https://github.com';
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -47,11 +59,13 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
         onClick={() => setIsDropdownOpen(!isDropdownOpen)}
         className="flex items-center gap-2 px-2 py-1.5 rounded-lg hover:bg-slate-100 transition-colors duration-200"
       >
-        <img
-          src={user.avatar_url}
-          alt={user.login}
-          className="w-8 h-8 rounded-full border-2 border-slate-200"
-        />
+        {safeAvatarUrl && (
+          <img
+            src={safeAvatarUrl}
+            alt={user.login}
+            className="w-8 h-8 rounded-full border-2 border-slate-200"
+          />
+        )}
         <span className="text-sm font-medium text-slate-700">{user.login}</span>
         <ChevronDown
           size={14}
@@ -79,7 +93,7 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
           </button>
 
           <a
-            href={user.html_url}
+            href={safeProfileUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-2 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors duration-200"

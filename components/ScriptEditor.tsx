@@ -6,7 +6,7 @@ import { getActiveTabInfo } from '../services/extensionService';
 import { Save, Sparkles, AlertCircle, ArrowLeft, Link2, History, X, Clock, Split, Trash2, Download, Check, Shield, AlertTriangle } from 'lucide-react';
 import { useTranslation } from '../utils/i18n';
 import { diffLines, processDiffWithContext } from '../utils/simpleDiff';
-import { escapeHtml, formatTimestamp } from '../utils/helpers';
+import { formatTimestamp } from '../utils/helpers';
 import { useAIGeneration } from '../App';
 import { useToast } from './Toast';
 import { generateSecurityReport } from '../utils/scriptSecurity';
@@ -63,7 +63,9 @@ const HistoryDiffModal: React.FC<{
              <div className="flex-1 px-3 break-all relative">
                {isAdded && <span className="absolute left-1 text-green-500">+</span>}
                {isRemoved && <span className="absolute left-1 text-red-500">-</span>}
-               <span className={isAdded ? 'text-green-800' : isRemoved ? 'text-red-800 line-through decoration-red-300' : 'text-slate-600'} dangerouslySetInnerHTML={{ __html: escapeHtml(line.value || ' ') }} />
+               <span className={isAdded ? 'text-green-800' : isRemoved ? 'text-red-800 line-through decoration-red-300' : 'text-slate-600'}>
+                 {line.value || ' '}
+               </span>
              </div>
            </div>
          );
@@ -80,7 +82,7 @@ const HistoryDiffModal: React.FC<{
           </button>
           <div>
             <h3 className="font-bold text-slate-800 text-sm">{t('compareChanges')}</h3>
-            <p className="text-xs text-slate-500 font-mono">v{escapeHtml(version.version)} • {formatTimestamp(version.timestamp)}</p>
+            <p className="text-xs text-slate-500 font-mono">v{version.version} • {formatTimestamp(version.timestamp)}</p>
           </div>
         </div>
         <div className="flex items-center gap-3">
@@ -111,12 +113,24 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
   const [scriptName, setScriptName] = useState<string>('');
   const [showHistory, setShowHistory] = useState(false);
   const [viewingVersion, setViewingVersion] = useState<ScriptVersion | null>(null);
-  const [securityReport, setSecurityReport] = useState<ReturnType<typeof generateSecurityReport> | null>(null);
-  const [showSecurityWarning, setShowSecurityWarning] = useState(false);
+  const [historyList, setHistoryList] = useState<ScriptVersion[]>(initialScript?.history || []);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const isMountedRef = useRef(true);
   
   const { t } = useTranslation();
   const { setStatus } = useAIGeneration();
   const { showConfirm, showToast } = useToast();
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+    };
+  }, []);
 
   const performInternalSave = useCallback(async (codeToSave: string) => {
     try {
@@ -166,9 +180,14 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
         contextUrl
       );
 
-      const pollInterval = setInterval(async () => {
+      if (pollIntervalRef.current) {
+        clearInterval(pollIntervalRef.current);
+      }
+
+      pollIntervalRef.current = setInterval(async () => {
         try {
           const status = await getAIGenerationStatus();
+          if (!isMountedRef.current) return;
           
           if (status.generatedCode && status.generatedCode.length > MIN_CODE_LENGTH_FOR_UPDATE) {
             setCode(status.generatedCode);
@@ -180,7 +199,10 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
           }));
 
           if (!status.isGenerating) {
-            clearInterval(pollInterval);
+            if (pollIntervalRef.current) {
+              clearInterval(pollIntervalRef.current);
+              pollIntervalRef.current = null;
+            }
             setIsGenerating(false);
             
             if (status.error) {
@@ -225,18 +247,37 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
     }
   }, [prompt, code, localScriptId, contextUrl, performInternalSave, t, isGenerating, scriptName, setStatus]);
 
+  const handleCancelGenerate = useCallback(async () => {
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    try {
+      await cancelAIGeneration();
+    } catch (e) {
+      console.error('[ScriptEditor] Cancel error:', e);
+    }
+    setIsGenerating(false);
+    setStatus({
+      isGenerating: false,
+      scriptId: null,
+      scriptName: '',
+      progress: ''
+    });
+  }, [setStatus]);
+
   useEffect(() => {
     if (initialScript) {
       setCode(initialScript.code);
       setLocalScriptId(initialScript.id);
       setScriptName(initialScript.name);
+      setHistoryList(initialScript.history || []);
     }
-    getActiveTabInfo().then(tab => { if (tab?.url) setContextUrl(tab.url); });
+    getActiveTabInfo().then(tab => { if (isMountedRef.current && tab?.url) setContextUrl(tab.url); });
   }, [initialScript]);
 
   const handleManualSave = useCallback(async () => {
     const report = generateSecurityReport(code);
-    setSecurityReport(report);
 
     if (report.riskLevel === 'high' && !localScriptId) {
       showConfirm(
@@ -276,8 +317,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
     showConfirm(t('confirmDeleteVersion'), async () => {
       try {
         await deleteScriptVersion(initialScript.id, timestamp);
-        initialScript.history = initialScript.history?.filter(h => h.timestamp !== timestamp);
-        initialScript.history = [...(initialScript.history || [])];
+        setHistoryList(prev => prev.filter(h => h.timestamp !== timestamp));
       } catch (err) {
         console.error('[ScriptEditor] Failed to delete version:', err);
         setError(t('failedToSave'));
@@ -305,7 +345,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
           </button>
           <div className="flex flex-col">
             <span className="text-xs font-bold text-slate-800">{localScriptId ? t('editorEdit') : t('editorNew')}</span>
-            <span className="text-[10px] text-slate-400 flex items-center gap-1"><Link2 size={10} /> {escapeHtml(contextDomain)}</span>
+            <span className="text-[10px] text-slate-400 flex items-center gap-1"><Link2 size={10} /> {contextDomain}</span>
           </div>
         </div>
         <div className="flex items-center gap-2">
@@ -363,18 +403,29 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
                   className="flex-1 bg-slate-50 border border-slate-200 rounded-lg px-3 py-2 text-xs focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all"
                   aria-label="AI prompt input"
                />
-               <button 
-                 onClick={handleAIGenerate} 
-                 disabled={isGenerating || !prompt} 
-                 className={`px-3 rounded-lg text-xs font-bold text-white transition-all flex items-center justify-center gap-1.5 ${isGenerating ? 'bg-slate-300 cursor-wait' : 'bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200'}`}
-                 aria-label="Generate with AI"
-               >
-                 {isGenerating ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"/> : <Sparkles size={14} />}
-               </button>
+               {isGenerating ? (
+                 <button
+                   onClick={handleCancelGenerate}
+                   className="px-3 rounded-lg text-xs font-bold text-white bg-red-500 hover:bg-red-600 transition-all flex items-center justify-center gap-1.5"
+                   aria-label="Cancel AI generation"
+                   title={t('cancel')}
+                 >
+                   <X size={14} />
+                 </button>
+               ) : (
+                 <button 
+                   onClick={handleAIGenerate} 
+                   disabled={!prompt} 
+                   className="px-3 rounded-lg text-xs font-bold text-white transition-all flex items-center justify-center gap-1.5 bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-200 disabled:bg-slate-300"
+                   aria-label="Generate with AI"
+                 >
+                   <Sparkles size={14} />
+                 </button>
+               )}
             </div>
             {error && (
               <div className="text-[10px] text-red-500 px-1 flex items-center gap-1">
-                <AlertCircle size={10} /> {escapeHtml(error)}
+                <AlertCircle size={10} /> {error}
                 <button 
                   onClick={() => setError(null)}
                   className="ml-auto text-red-600 hover:text-red-800 font-bold"
@@ -394,14 +445,14 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({ initialScript, onSave, onCa
              <button onClick={() => setShowHistory(false)}><X size={16} className="text-slate-400 hover:text-slate-600" /></button>
            </div>
            <div className="flex-1 overflow-y-auto p-2 space-y-2">
-              {!initialScript?.history?.length ? (
+              {!historyList.length ? (
                 <div className="text-center py-10 text-slate-300 text-xs">{t('noHistory')}</div>
               ) : (
-                initialScript.history.map((ver, idx) => (
+                historyList.map((ver, idx) => (
                   <div key={idx} onClick={() => setViewingVersion(ver)} className="group p-3 rounded-lg border border-slate-100 hover:border-indigo-300 hover:bg-indigo-50 cursor-pointer transition-all relative">
                     <div className="flex justify-between items-start">
                       <span className="text-xs font-semibold text-slate-600">{formatTimestamp(ver.timestamp)}</span>
-                      <span className="text-[10px] bg-slate-100 px-1.5 rounded text-slate-500 group-hover:bg-white">{escapeHtml('v' + ver.version)}</span>
+                      <span className="text-[10px] bg-slate-100 px-1.5 rounded text-slate-500 group-hover:bg-white">{'v' + ver.version}</span>
                     </div>
                     <div className="mt-2 flex justify-between items-center">
                       <span className="text-[10px] text-indigo-400 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity"><Split size={12} /> {t('compareChanges')}</span>

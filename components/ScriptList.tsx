@@ -3,7 +3,6 @@ import { UserScript } from '../types';
 import { getScripts, toggleScript, deleteScript, importScripts, exportBackup } from '../services/scriptService';
 import { ToggleLeft, ToggleRight, Edit, Trash2, Box, Upload, Download, Search, Cloud } from 'lucide-react';
 import { useTranslation } from '../utils/i18n';
-import { escapeHtml } from '../utils/helpers';
 import { useToast } from './Toast';
 import { isGitHubAuthenticated } from '../services/githubAuth';
 import { checkScriptExistsInRepo, deleteScriptFromRepo } from '../services/githubRepo';
@@ -264,10 +263,11 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                   <div className="flex items-center gap-2 mb-1">
                     <h3 
                       className="text-sm font-bold text-slate-800 truncate" 
-                      title={escapeHtml(script.name)}
-                      dangerouslySetInnerHTML={{ __html: escapeHtml(script.name) }}
-                    />
-                    <span className="bg-slate-100 text-slate-500 text-[10px] px-1.5 py-0.5 rounded font-mono">v{escapeHtml(script.version)}</span>
+                      title={script.name}
+                    >
+                      {script.name}
+                    </h3>
+                    <span className="bg-slate-100 text-slate-500 text-[10px] px-1.5 py-0.5 rounded font-mono">v{script.version}</span>
                     {script.isCloudScript && (
                       <span className="flex items-center gap-0.5 text-[10px] text-indigo-500 bg-indigo-50 px-1.5 py-0.5 rounded" title={t('cloudScript')}>
                         <Cloud size={10} />
@@ -275,10 +275,9 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                       </span>
                     )}
                   </div>
-                  <p 
-                    className="text-xs text-slate-500 truncate"
-                    dangerouslySetInnerHTML={{ __html: escapeHtml(script.description || t('noDescription')) }}
-                  />
+                  <p className="text-xs text-slate-500 truncate">
+                    {script.description || t('noDescription')}
+                  </p>
                 </div>
                 <button 
                   onClick={() => handleToggle(script.id, script.enabled)}
@@ -292,8 +291,8 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
               <div className="flex items-center justify-between pt-3 border-t border-slate-50">
                 <div className="flex gap-1.5">
                    {script.match.slice(0, 2).map((m, i) => (
-                     <span key={i} className="text-[10px] bg-slate-50 text-slate-500 px-2 py-1 rounded border border-slate-100 max-w-[100px] truncate" title={escapeHtml(m)}>
-                       {escapeHtml(m)}
+                     <span key={i} className="text-[10px] bg-slate-50 text-slate-500 px-2 py-1 rounded border border-slate-100 max-w-[100px] truncate" title={m}>
+                       {m}
                      </span>
                    ))}
                    {script.match.length > 2 && <span className="text-[10px] text-slate-400 px-1 py-1">+{script.match.length - 2}</span>}

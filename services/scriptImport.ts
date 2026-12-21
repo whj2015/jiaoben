@@ -1,7 +1,7 @@
 import { UserScript, GitHubContent } from '../types';
-import { saveScript } from './scriptService';
 import { validateScriptCode, generateUniqueId } from '../utils/helpers';
-import { parseScriptMetadata, hasValidMetadata, extractScriptName } from '../utils/metadata';
+import { parseScriptMetadata, hasValidMetadata } from '../utils/metadata';
+import { fromBase64, getFileContent } from './githubRepo';
 
 const MAX_SCRIPT_SIZE = 1024 * 1024;
 const VALID_SCRIPT_EXTENSIONS = ['.js', '.ts', '.mjs'];
@@ -95,8 +95,7 @@ export const decodeGitHubContent = (content: string, encoding?: string): string 
 
   if (encoding === 'base64') {
     try {
-      const decoded = atob(content);
-      return decoded;
+      return fromBase64(content.replace(/\s+/g, ''));
     } catch (error) {
       console.error('[ScriptImport] Failed to decode base64 content:', error);
       return '';
@@ -130,16 +129,14 @@ export const importScriptsFromGitHub = async (
 
       if (file.content && file.encoding) {
         code = decodeGitHubContent(file.content, file.encoding);
-      } else if (file.download_url) {
-        const response = await fetch(file.download_url);
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-        }
-        code = await response.text();
       } else {
-        result.skipped++;
-        result.errors.push(`${file.name}: 无法获取文件内容`);
-        continue;
+        const fetched = await getFileContent(file.path);
+        if (!fetched) {
+          result.skipped++;
+          result.errors.push(`${file.name}: 无法获取文件内容`);
+          continue;
+        }
+        code = fetched;
       }
 
       if (!code) {

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useCallback, useEffect, useRef, ReactNode } from 'react';
 import { CheckCircle, XCircle, AlertCircle, Info, X } from 'lucide-react';
 import { useTranslation } from '../utils/i18n';
 
@@ -89,6 +89,12 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
   const [optionChecked, setOptionChecked] = useState(false);
   const { t } = useTranslation();
 
+  useEffect(() => {
+    if (!isOpen) {
+      setOptionChecked(false);
+    }
+  }, [isOpen, message]);
+
   if (!isOpen) return null;
 
   const handleConfirm = () => {
@@ -97,6 +103,7 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
     } else {
       onConfirm();
     }
+    setOptionChecked(false);
     onClose();
   };
 
@@ -158,18 +165,35 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     onConfirm: () => {}
   });
 
+  const timersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      timers.forEach((timer) => clearTimeout(timer));
+      timers.clear();
+    };
+  }, []);
+
   const showToast = useCallback((message: string, type: ToastType = 'info', duration: number = 3000) => {
     const id = Date.now().toString() + Math.random().toString(36).slice(2);
     setToasts(prev => [...prev, { id, type, message, duration }]);
 
     if (duration > 0) {
-      setTimeout(() => {
+      const timer = setTimeout(() => {
+        timersRef.current.delete(id);
         setToasts(prev => prev.filter(t => t.id !== id));
       }, duration);
+      timersRef.current.set(id, timer);
     }
   }, []);
 
   const removeToast = useCallback((id: string) => {
+    const timer = timersRef.current.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      timersRef.current.delete(id);
+    }
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 

@@ -5,21 +5,21 @@ export interface ScriptPermission {
 }
 
 const DANGEROUS_PATTERNS = [
-  { pattern: /eval\s*\(/gi, type: 'unsafe' as const, description: '使用 eval() 动态执行代码' },
-  { pattern: /Function\s*\(/gi, type: 'unsafe' as const, description: '使用 Function 构造函数动态执行代码' },
-  { pattern: /document\.cookie/gi, type: 'cookies' as const, description: '访问或修改 Cookie' },
-  { pattern: /localStorage|sessionStorage/gi, type: 'storage' as const, description: '访问本地存储' },
-  { pattern: /XMLHttpRequest|fetch\s*\(/gi, type: 'network' as const, description: '发起网络请求' },
-  { pattern: /GM_xmlhttpRequest/gi, type: 'network' as const, description: '使用 GM_xmlhttpRequest 发起跨域请求' },
-  { pattern: /document\.write/gi, type: 'dom' as const, description: '使用 document.write 修改页面' },
-  { pattern: /innerHTML\s*=/gi, type: 'dom' as const, description: '使用 innerHTML 可能导致 XSS' },
-  { pattern: /outerHTML\s*=/gi, type: 'dom' as const, description: '使用 outerHTML 可能导致 XSS' },
-  { pattern: /Notification/gi, type: 'notification' as const, description: '请求通知权限' },
-  { pattern: /navigator\.geolocation/gi, type: 'unsafe' as const, description: '访问地理位置' },
-  { pattern: /navigator\.camera|navigator\.mediaDevices/gi, type: 'unsafe' as const, description: '访问摄像头/麦克风' },
-  { pattern: /WebSocket/gi, type: 'network' as const, description: '建立 WebSocket 连接' },
-  { pattern: /window\.open/gi, type: 'dom' as const, description: '打开新窗口' },
-  { pattern: /atob\s*\(|btoa\s*\(/gi, type: 'dom' as const, description: '使用 Base64 编解码' },
+  { pattern: /eval\s*\(/i, type: 'unsafe' as const, description: '使用 eval() 动态执行代码' },
+  { pattern: /Function\s*\(/i, type: 'unsafe' as const, description: '使用 Function 构造函数动态执行代码' },
+  { pattern: /document\.cookie/i, type: 'cookies' as const, description: '访问或修改 Cookie' },
+  { pattern: /localStorage|sessionStorage/i, type: 'storage' as const, description: '访问本地存储' },
+  { pattern: /XMLHttpRequest|fetch\s*\(/i, type: 'network' as const, description: '发起网络请求' },
+  { pattern: /GM_xmlhttpRequest/i, type: 'network' as const, description: '使用 GM_xmlhttpRequest 发起跨域请求' },
+  { pattern: /document\.write/i, type: 'dom' as const, description: '使用 document.write 修改页面' },
+  { pattern: /innerHTML\s*=/i, type: 'dom' as const, description: '使用 innerHTML 可能导致 XSS' },
+  { pattern: /outerHTML\s*=/i, type: 'dom' as const, description: '使用 outerHTML 可能导致 XSS' },
+  { pattern: /Notification/i, type: 'notification' as const, description: '请求通知权限' },
+  { pattern: /navigator\.geolocation/i, type: 'unsafe' as const, description: '访问地理位置' },
+  { pattern: /navigator\.camera|navigator\.mediaDevices/i, type: 'unsafe' as const, description: '访问摄像头/麦克风' },
+  { pattern: /WebSocket/i, type: 'network' as const, description: '建立 WebSocket 连接' },
+  { pattern: /window\.open/i, type: 'dom' as const, description: '打开新窗口' },
+  { pattern: /atob\s*\(|btoa\s*\(/i, type: 'dom' as const, description: '使用 Base64 编解码' },
 ];
 
 export function analyzeScriptPermissions(code: string): ScriptPermission[] {

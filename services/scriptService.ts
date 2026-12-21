@@ -5,8 +5,7 @@ import { parseScriptMetadata } from '../utils/metadata';
 import { 
   chromeStorageGet, 
   chromeStorageSet, 
-  chromeStorageSyncGet, 
-  chromeStorageSyncSet 
+  chromeStorageSyncGet
 } from '../utils/chromeApi';
 import { DEFAULT_SCRIPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE, APP_CONFIG } from '../config/appConfig';
 
@@ -341,8 +340,12 @@ const autoSyncAllScriptsToGitHub = async (): Promise<void> => {
 
 export const getStoredApiKey = async (): Promise<string> => {
   try {
-    const result = await chromeStorageSyncGet<string>(['gemini_api_key']);
-    const encrypted = result.gemini_api_key || '';
+    const localResult = await chromeStorageGet<string>(['gemini_api_key']);
+    let encrypted = localResult.gemini_api_key || '';
+    if (!encrypted) {
+      const syncResult = await chromeStorageSyncGet<string>(['gemini_api_key']);
+      encrypted = syncResult.gemini_api_key || '';
+    }
     if (encrypted) {
       return await decryptText(encrypted);
     }
@@ -355,8 +358,8 @@ export const getStoredApiKey = async (): Promise<string> => {
   
 export const setStoredApiKey = async (apiKey: string): Promise<void> => {
   try {
-    const encrypted = await encryptText(apiKey);
-    await chromeStorageSyncSet({ gemini_api_key: encrypted });
+    const encrypted = apiKey ? await encryptText(apiKey) : '';
+    await chromeStorageSet({ gemini_api_key: encrypted });
   } catch (error) {
     console.error('[ScriptService] Failed to set API key:', error);
     throw new Error('Failed to save API key');
@@ -365,8 +368,12 @@ export const setStoredApiKey = async (apiKey: string): Promise<void> => {
 
 export const getStoredDeepSeekKey = async (): Promise<string> => {
   try {
-    const result = await chromeStorageSyncGet<string>(['deepseek_api_key']);
-    const encrypted = result.deepseek_api_key || '';
+    const localResult = await chromeStorageGet<string>(['deepseek_api_key']);
+    let encrypted = localResult.deepseek_api_key || '';
+    if (!encrypted) {
+      const syncResult = await chromeStorageSyncGet<string>(['deepseek_api_key']);
+      encrypted = syncResult.deepseek_api_key || '';
+    }
     if (encrypted) {
       return await decryptText(encrypted);
     }
@@ -379,8 +386,8 @@ export const getStoredDeepSeekKey = async (): Promise<string> => {
 
 export const setStoredDeepSeekKey = async (apiKey: string): Promise<void> => {
   try {
-    const encrypted = await encryptText(apiKey);
-    await chromeStorageSyncSet({ deepseek_api_key: encrypted });
+    const encrypted = apiKey ? await encryptText(apiKey) : '';
+    await chromeStorageSet({ deepseek_api_key: encrypted });
   } catch (error) {
     console.error('[ScriptService] Failed to set DeepSeek key:', error);
     throw new Error('Failed to save DeepSeek key');
@@ -450,12 +457,17 @@ export const setAutoSyncToGitHub = async (enabled: boolean): Promise<void> => {
 
 export const getStoredCustomAIConfig = async (): Promise<CustomAIConfig> => {
   try {
-    const result = await chromeStorageSyncGet<CustomAIConfig>(['custom_ai_config']);
-    const config = result.custom_ai_config || { apiUrl: '', apiKey: '', model: '' };
-    if (config.apiKey) {
-      config.apiKey = await decryptText(config.apiKey);
+    const localResult = await chromeStorageGet<CustomAIConfig>(['custom_ai_config']);
+    let config = localResult.custom_ai_config;
+    if (!config) {
+      const syncResult = await chromeStorageSyncGet<CustomAIConfig>(['custom_ai_config']);
+      config = syncResult.custom_ai_config;
     }
-    return config;
+    const resolved = config ? { ...config } : { apiUrl: '', apiKey: '', model: '' };
+    if (resolved.apiKey) {
+      resolved.apiKey = await decryptText(resolved.apiKey);
+    }
+    return resolved;
   } catch (error) {
     console.error('[ScriptService] Failed to get custom AI config:', error);
     return { apiUrl: '', apiKey: '', model: '' };
@@ -468,7 +480,7 @@ export const setStoredCustomAIConfig = async (config: CustomAIConfig): Promise<v
       ...config,
       apiKey: config.apiKey ? await encryptText(config.apiKey) : ''
     };
-    await chromeStorageSyncSet({ custom_ai_config: encryptedConfig });
+    await chromeStorageSet({ custom_ai_config: encryptedConfig });
   } catch (error) {
     console.error('[ScriptService] Failed to set custom AI config:', error);
     throw new Error('Failed to save custom AI config');

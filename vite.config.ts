@@ -126,7 +126,11 @@ export default defineConfig({
     inlineBackgroundDeps()
   ],
   define: {
-    'process.env.API_KEY': JSON.stringify(process.env.API_KEY || '')
+    'process.env.API_KEY': JSON.stringify(process.env.API_KEY || process.env.GEMINI_API_KEY || '')
+  },
+  server: {
+    host: '0.0.0.0',
+    port: 3000
   },
   build: {
     outDir: 'dist',

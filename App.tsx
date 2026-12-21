@@ -22,7 +22,7 @@ import {
   hasGitHubCredentials, loginWithToken
 } from './services/githubAuth';
 import { 
-  checkRepoExists, createScriptRepo, getRepoContents, uploadAllScripts
+  checkRepoExists, createScriptRepo, getRepoContents, getFileContent, uploadAllScripts
 } from './services/githubRepo';
 import { LanguageProvider, useTranslation } from './utils/i18n';
 import { getAIGenerationStatus } from './services/backgroundAI';
@@ -624,7 +624,10 @@ const MainApp: React.FC = () => {
       }
 
       const contents = await getRepoContents('');
-      const scriptFiles = Array.isArray(contents) ? contents.filter(c => c.type === 'file' && c.name.endsWith('.js')) : [];
+      const validExts = ['.js', '.ts', '.mjs'];
+      const scriptFiles = Array.isArray(contents)
+        ? contents.filter(c => c.type === 'file' && validExts.some(ext => c.name.toLowerCase().endsWith(ext)))
+        : [];
       
       let imported = 0;
       let uploaded = 0;
@@ -648,17 +651,14 @@ const MainApp: React.FC = () => {
           } : null);
 
           try {
-            if (file.download_url) {
-              const response = await fetch(file.download_url);
-              if (response.ok) {
-                const code = await response.text();
-                const { importScriptToLocal } = await import('./services/scriptImport');
-                await importScriptToLocal(code, file.name);
-                imported++;
-              } else {
-                skipped++;
-                errors.push(`${file.name}: 下载失败`);
-              }
+            const code = await getFileContent(file.path);
+            if (code) {
+              const { importScriptToLocal } = await import('./services/scriptImport');
+              await importScriptToLocal(code, file.name, true);
+              imported++;
+            } else {
+              skipped++;
+              errors.push(`${file.name}: 下载失败`);
             }
           } catch (err) {
             skipped++;

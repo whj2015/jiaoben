@@ -19,6 +19,15 @@ export function setScriptRepoName(name: string): void {
   configuredRepoName = name || DEFAULT_REPO_NAME;
 }
 
+function encodeRepoPath(path: string): string {
+  if (!path) return '';
+  return path
+    .split('/')
+    .filter((segment) => segment !== '' && segment !== '.' && segment !== '..')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+}
+
 export function toBase64(content: string): string {
   try {
     if (typeof btoa === 'function') {
@@ -184,7 +193,7 @@ export async function getRepoContents(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    let url = `${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`;
+    let url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`;
     if (ref) {
       url += `?ref=${encodeURIComponent(ref)}`;
     }
@@ -224,7 +233,7 @@ export async function getFileContent(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    let url = `${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`;
+    let url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`;
     if (ref) {
       url += `?ref=${encodeURIComponent(ref)}`;
     }
@@ -280,7 +289,7 @@ export async function uploadFile(
       body.sha = sha;
     }
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'PUT',
       headers: createHeaders(accessToken),
       body: JSON.stringify(body)
@@ -330,7 +339,7 @@ export async function uploadAllScripts(
 
       const getExistingFileSha = async (): Promise<string | null> => {
         try {
-          const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+          const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
             method: 'GET',
             headers: createHeaders(accessToken)
           });
@@ -359,7 +368,7 @@ export async function uploadAllScripts(
           body.sha = sha;
         }
 
-        const uploadResponse = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+        const uploadResponse = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
           method: 'PUT',
           headers: createHeaders(accessToken),
           body: JSON.stringify(body)
@@ -440,7 +449,7 @@ export async function deleteFile(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'DELETE',
       headers: createHeaders(accessToken),
       body: JSON.stringify({
@@ -501,7 +510,7 @@ export async function uploadSingleScript(
 
     const getExistingFileSha = async (): Promise<string | null> => {
       try {
-        const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+        const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
           method: 'GET',
           headers: createHeaders(accessToken)
         });
@@ -532,7 +541,7 @@ export async function uploadSingleScript(
         body.sha = sha;
       }
 
-      const uploadResponse = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+      const uploadResponse = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
         method: 'PUT',
         headers: createHeaders(accessToken),
         body: JSON.stringify(body)
@@ -583,7 +592,7 @@ export async function checkScriptExistsInRepo(
     const fileName = `${scriptName.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
     const path = fileName;
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'GET',
       headers: createHeaders(accessToken)
     });
@@ -622,7 +631,7 @@ export async function deleteScriptFromRepo(
       return { success: true };
     }
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}/contents/${path}`, {
+    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'DELETE',
       headers: createHeaders(accessToken),
       body: JSON.stringify({
