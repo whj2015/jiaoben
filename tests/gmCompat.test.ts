@@ -9,7 +9,18 @@ import {
   scriptMatchesUrl,
   toChromeMatchPattern
 } from '../utils/scriptMatch';
-import { GmRequestGuard, generateGmToken, isValidGmNonce, isValidGmToken } from '../utils/gmAuth';
+import {
+  GmRequestGuard,
+  buildGmNonceFromCanonical,
+  buildGmXhrNonce,
+  canonicalizeGmParams,
+  generateGmToken,
+  isValidGmNonce,
+  isValidGmToken,
+  sha256Hex,
+  verifyGmNonce
+} from '../utils/gmAuth';
+import { evaluateGmRedirect, GM_XHR_MAX_REDIRECTS } from '../utils/gmRedirect';
 import { buildWrappedUserScript } from '../utils/gmWrapper';
 
 const clearGmStorage = () => {
@@ -260,11 +271,164 @@ describe('GM request credential guard', () => {
     guard.registerToken('script-a', token, { ttlMs: -1000 });
     expect(guard.verify('script-a', token)).toBe(false);
 
-    const nonce = 'a'.repeat(32);
+    const nonce = buildGmNonceFromCanonical(token, 'script-a', 'canonical');
     expect(isValidGmNonce(nonce)).toBe(true);
     expect(guard.consumeNonce('script-a', nonce)).toBe(true);
     expect(guard.consumeNonce('script-a', nonce)).toBe(false);
-    expect(guard.consumeNonce('script-a', 'b'.repeat(32))).toBe(true);
+    expect(guard.consumeNonce('script-a', buildGmNonceFromCanonical(token, 'script-a', 'other'))).toBe(true);
+  });
+
+  it('rotates the single instance token and keeps tab tokens without eviction', () => {
+    const guard = new GmRequestGuard();
+    const first = generateGmToken();
+    const second = generateGmToken();
+    guard.registerToken('script-a', first);
+    guard.registerToken('script-a', second);
+    expect(guard.verify('script-a', first)).toBe(false);
+    expect(guard.verify('script-a', second)).toBe(true);
+    expect(guard.getInstanceToken('script-a')).toBe(second);
+
+    const tabTokens: string[] = [];
+    for (let tabId = 1; tabId <= 20; tabId += 1) {
+      const tabToken = generateGmToken();
+      tabTokens.push(tabToken);
+      guard.registerToken('script-a', tabToken, { tabId, ttlMs: 60000 });
+    }
+    expect(guard.verify('script-a', tabTokens[0], 1)).toBe(true);
+    expect(guard.verify('script-a', tabTokens[19], 20)).toBe(true);
+    expect(guard.getTabToken('script-a', 7)).toBe(tabTokens[6]);
+
+    const replacement = generateGmToken();
+    guard.registerToken('script-a', replacement, { tabId: 7, ttlMs: 60000 });
+    expect(guard.verify('script-a', tabTokens[6], 7)).toBe(false);
+    expect(guard.getTabToken('script-a', 7)).toBe(replacement);
+    expect(guard.getValidTokens('script-a', 7)).toContain(second);
+  });
+
+  it('restores legacy serialized token arrays without multiple instance tokens', () => {
+    const guard = new GmRequestGuard();
+    const oldInstance = generateGmToken();
+    const newInstance = generateGmToken();
+    const tabToken = generateGmToken();
+    guard.restore({
+      'script-a': [
+        { scriptId: 'script-a', token: oldInstance, createdAt: 1 },
+        { scriptId: 'script-a', token: newInstance, createdAt: 2 },
+        { scriptId: 'script-a', token: tabToken, createdAt: 3, tabId: 9, expiresAt: Date.now() + 60000 }
+      ]
+    });
+    expect(guard.verify('script-a', oldInstance)).toBe(false);
+    expect(guard.verify('script-a', newInstance)).toBe(true);
+    expect(guard.verify('script-a', tabToken, 9)).toBe(true);
+    expect(guard.verify('script-a', tabToken, 10)).toBe(false);
+  });
+});
+
+describe('GM nonce binding', () => {
+  it('verifies token + script + canonical params and rejects tampering', () => {
+    const token = generateGmToken();
+    const params = {
+      method: 'POST',
+      url: 'https://api.example.com/data',
+      headers: { 'Content-Type': 'application/json', 'X-Test': '1' },
+      data: '{"a":1}',
+      binary: false,
+      timeout: 5000
+    };
+    const canonical = canonicalizeGmParams(params);
+    const nonce = buildGmNonceFromCanonical(token, 'script-a', canonical, 'a'.repeat(32));
+
+    expect(verifyGmNonce(token, 'script-a', canonical, nonce)).toBe(true);
+    expect(verifyGmNonce(generateGmToken(), 'script-a', canonical, nonce)).toBe(false);
+    expect(verifyGmNonce(token, 'script-b', canonical, nonce)).toBe(false);
+    expect(verifyGmNonce(token, 'script-a', canonicalizeGmParams({ ...params, method: 'GET' }), nonce)).toBe(false);
+    expect(verifyGmNonce(token, 'script-a', canonicalizeGmParams({ ...params, url: 'https://evil.example/' }), nonce)).toBe(false);
+    expect(verifyGmNonce(token, 'script-a', canonical, `${nonce.slice(0, -1)}0`)).toBe(false);
+    expect(isValidGmNonce('a'.repeat(32))).toBe(false);
+  });
+
+  it('produces deterministic xhr nonces and known SHA-256 vectors', () => {
+    const token = generateGmToken();
+    const params = { method: 'get', url: 'https://example.com', timeout: 0 };
+    const nonce = buildGmXhrNonce(token, 'script-a', params, 'b'.repeat(32));
+    expect(nonce).toMatch(/^[a-f0-9]{32}\.[a-f0-9]{64}$/);
+    expect(verifyGmNonce(token, 'script-a', canonicalizeGmParams(params), nonce)).toBe(true);
+    expect(sha256Hex('abc')).toBe('ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad');
+  });
+});
+
+describe('GM redirect validation', () => {
+  const base = {
+    status: 302,
+    location: 'https://api.example.com/next',
+    currentUrl: 'https://api.example.com/start',
+    method: 'GET',
+    connect: ['api.example.com'],
+    pageUrl: 'https://site.example.com/page',
+    redirectCount: 0
+  };
+
+  it('follows allowed redirects and resolves relative locations', () => {
+    const decision = evaluateGmRedirect(base);
+    expect(decision.action).toBe('follow');
+    if (decision.action === 'follow') {
+      expect(decision.url).toBe('https://api.example.com/next');
+      expect(decision.redirectCount).toBe(1);
+    }
+    const relative = evaluateGmRedirect({ ...base, location: '/v2/data' });
+    expect(relative.action).toBe('follow');
+    if (relative.action === 'follow') expect(relative.url).toBe('https://api.example.com/v2/data');
+  });
+
+  it('rejects disallowed hosts, non-http protocols, opaque and excessive redirects', () => {
+    expect(evaluateGmRedirect({ ...base, location: 'https://evil.example/steal' })).toMatchObject({
+      action: 'reject',
+      reason: 'connect-denied'
+    });
+    expect(evaluateGmRedirect({ ...base, location: 'file:///etc/passwd' })).toMatchObject({
+      action: 'reject',
+      reason: 'unsupported-protocol'
+    });
+    expect(evaluateGmRedirect({ ...base, location: 'javascript:alert(1)' })).toMatchObject({
+      action: 'reject',
+      reason: 'unsupported-protocol'
+    });
+    expect(evaluateGmRedirect({ ...base, location: null })).toMatchObject({
+      action: 'reject',
+      reason: 'missing-location'
+    });
+    expect(evaluateGmRedirect({ ...base, opaque: true })).toMatchObject({
+      action: 'reject',
+      reason: 'opaque-redirect'
+    });
+    expect(evaluateGmRedirect({ ...base, redirectCount: GM_XHR_MAX_REDIRECTS })).toMatchObject({
+      action: 'reject',
+      reason: 'too-many-redirects'
+    });
+  });
+
+  it('downgrades POST to GET on 301/302/303 and strips body headers', () => {
+    const post = {
+      ...base,
+      status: 303,
+      method: 'POST',
+      data: 'payload',
+      headers: { 'Content-Type': 'application/json', 'X-Keep': 'yes', 'Content-Length': '7' }
+    };
+    const decision = evaluateGmRedirect(post);
+    expect(decision).toMatchObject({
+      action: 'follow',
+      method: 'GET',
+      data: undefined,
+      headers: { 'X-Keep': 'yes' }
+    });
+    const preserve = evaluateGmRedirect({ ...post, status: 307 });
+    expect(preserve).toMatchObject({
+      action: 'follow',
+      method: 'POST',
+      data: 'payload',
+      headers: { 'Content-Type': 'application/json', 'X-Keep': 'yes', 'Content-Length': '7' }
+    });
   });
 });
 
@@ -414,7 +578,6 @@ describe('GM wrapper code generation', () => {
         data: {
           type: 'EG_GM_xhr_response',
           requestId: data.requestId,
-          nonce: data.nonce,
           status: 200,
           statusText: 'OK',
           responseHeaders: 'content-type: application/json',
@@ -436,13 +599,76 @@ describe('GM wrapper code generation', () => {
 
     expect(requests).toHaveLength(1);
     expect(requests[0].scriptId).toBe('compat-script');
-    expect(requests[0].token).toBe(token);
-    expect(requests[0].nonce).toMatch(/^[a-f0-9]{32}$/);
+    expect(requests[0].token).toBeUndefined();
+    expect(requests[0].nonce).toMatch(/^[a-f0-9]{32}\.[a-f0-9]{64}$/);
 
     const result = (window as unknown as Record<string, any>).__egCompat;
     expect(result.error).toBeUndefined();
     expect(result.response.status).toBe(200);
     expect(result.response.response).toEqual({ ok: true });
+  });
+
+  it('uses runtime transport without page postMessage and hides token/response from page listeners', async () => {
+    const token = generateGmToken();
+    const code = buildWrappedUserScript(
+      {
+        ...baseScript,
+        code: `
+        window.__egCompat = {};
+        GM_xmlhttpRequest({
+          method: 'GET',
+          url: 'https://api.example.com/data',
+          responseType: 'json',
+          onload: function (response) { window.__egCompat.response = response; },
+          onerror: function (error) { window.__egCompat.error = error; }
+        });
+      `
+      },
+      { token, appVersion: '3.6.0', transport: 'runtime' }
+    );
+
+    const runtimeMessages: Array<Record<string, any>> = [];
+    const pageMessages: unknown[] = [];
+    const pageListener = (event: MessageEvent) => pageMessages.push(event.data);
+    const chromeStub = {
+      runtime: {
+        lastError: null,
+        sendMessage: (message: Record<string, any>) => {
+          runtimeMessages.push(message);
+          if (message.type === 'GM_XHR') {
+            return Promise.resolve({
+              status: 200,
+              statusText: 'OK',
+              responseHeaders: 'content-type: application/json',
+              responseText: '{"secret":"body"}',
+              finalUrl: message.payload.url
+            });
+          }
+          return Promise.resolve({ ok: true });
+        }
+      }
+    };
+    (globalThis as unknown as Record<string, unknown>).chrome = chromeStub;
+    window.addEventListener('message', pageListener);
+    try {
+      executeWrapper(code);
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    } finally {
+      window.removeEventListener('message', pageListener);
+      delete (globalThis as unknown as Record<string, unknown>).chrome;
+    }
+
+    expect(pageMessages).toHaveLength(0);
+    const request = runtimeMessages.find((message) => message.type === 'GM_XHR');
+    expect(request).toBeTruthy();
+    expect(request?.payload.token).toBeUndefined();
+    expect(JSON.stringify(request)).not.toContain(token);
+    expect(request?.payload.nonce).toMatch(/^[a-f0-9]{32}\.[a-f0-9]{64}$/);
+    expect(JSON.stringify(request)).not.toContain('secret');
+
+    const result = (window as unknown as Record<string, any>).__egCompat;
+    expect(result.error).toBeUndefined();
+    expect(result.response.response).toEqual({ secret: 'body' });
   });
 
   it('skips execution when the URL does not match @match/@include', () => {

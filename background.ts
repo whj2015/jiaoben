@@ -11,7 +11,18 @@ import {
   scriptMatchesUrl,
   ScriptCompatConfig
 } from './utils/scriptMatch';
-import { GmRequestGuard, GmTokenRecord, generateGmToken, isValidGmNonce, isValidGmToken } from './utils/gmAuth';
+import {
+  GmRequestGuard,
+  GmTokenRecord,
+  canonicalizeGmAbortParams,
+  canonicalizeGmLogParams,
+  canonicalizeGmParams,
+  generateGmToken,
+  isValidGmNonce,
+  sanitizeGmHeaders,
+  verifyGmNonce
+} from './utils/gmAuth';
+import { evaluateGmRedirect, GM_XHR_MAX_REDIRECTS, isGmRedirectStatus } from './utils/gmRedirect';
 import { decideFallbackInjection, InjectionPhase } from './utils/injectionPolicy';
 import { planFallbackInjection } from './utils/injectionPlan';
 import { buildRegistrationOutcome, computeScriptRegistrationSignature, planRegistration } from './utils/registrationPlan';
@@ -47,6 +58,8 @@ const SCRIPT_LOG_ENABLED_KEY = 'script_logs_enabled';
 const GM_TOKEN_STORAGE_KEY = 'gm_instance_tokens_v1';
 const GM_TOKEN_SAVE_THROTTLE_MS = 500;
 const TAB_TOKEN_TTL_MS = 10 * 60 * 1000;
+const SCRIPT_LOG_FLUSH_MS = 500;
+const MAX_PENDING_SCRIPT_LOGS = 100;
 
 let currentTask: AIGenerationTask | null = null;
 let currentGenerationId = 0;
@@ -118,6 +131,7 @@ interface UserScriptsApi {
   }>) => Promise<void>;
   unregister: (filter?: { ids?: string[] }) => Promise<void>;
   getScripts: () => Promise<Array<{ id: string }>>;
+  configureWorld?: (options: { messaging?: boolean }) => Promise<void>;
 }
 
 // Track injected scripts per tab navigation to prevent duplicate injection
@@ -155,7 +169,8 @@ function isValidHttpUrl(url: string): boolean {
 const gmGuard = new GmRequestGuard();
 let gmTokensLoaded = false;
 let gmTokenSaveTimer: ReturnType<typeof setTimeout> | null = null;
-const gmXhrControllers = new Map<string, { scriptId: string; controller: AbortController; abortedByUser: boolean }>();
+let gmRuntimeTransportPromise: Promise<boolean> | null = null;
+const gmXhrControllers = new Map<string, { scriptId: string; tabId?: number; controller: AbortController; abortedByUser: boolean }>();
 
 async function ensureGmTokensLoaded(): Promise<void> {
   if (gmTokensLoaded) return;
@@ -190,14 +205,34 @@ function schedulePersistGmTokens(): void {
 }
 
 /**
- * 脚本实例 token：注册 user script 时写入包装代码，
- * 页面（USER_SCRIPT world）读不到，用于证明请求来自该脚本实例。
+ * 原生 userScripts 直连：配置 USER_SCRIPT world 允许 runtime messaging。
+ * 支持且配置成功时包装层走 runtime；否则回退页面 postMessage。
  */
-async function getOrCreateInstanceToken(scriptId: string): Promise<string> {
-  await ensureGmTokensLoaded();
-  const existing = gmGuard.getInstanceToken(scriptId);
-  if (existing) return existing;
+async function ensureGmRuntimeTransport(): Promise<boolean> {
+  if (!gmRuntimeTransportPromise) {
+    gmRuntimeTransportPromise = (async () => {
+      const api = getUserScriptsApi();
+      if (!api || typeof api.configureWorld !== 'function') {
+        return false;
+      }
+      try {
+        await api.configureWorld({ messaging: true });
+        return true;
+      } catch (error) {
+        console.warn('[EdgeGenius] Failed to configure userScripts messaging; falling back to page bridge:', error);
+        return false;
+      }
+    })();
+  }
+  return gmRuntimeTransportPromise;
+}
 
+/**
+ * 脚本实例 token：注册/更新时轮换，每脚本仅保留一个实例 token，
+ * 写入包装代码（原生链路下页面读不到），用于证明请求来自该脚本实例。
+ */
+async function rotateInstanceToken(scriptId: string): Promise<string> {
+  await ensureGmTokensLoaded();
   const token = generateGmToken();
   gmGuard.registerToken(scriptId, token);
   schedulePersistGmTokens();
@@ -205,11 +240,13 @@ async function getOrCreateInstanceToken(scriptId: string): Promise<string> {
 }
 
 /**
- * executeScript(MAIN) 回退注入时页面可以读到 token，
- * 因此额外绑定 tabId 并设置较短有效期，缩小暴露面。
+ * executeScript(MAIN) 回退注入时页面可以读到包装代码和消息，
+ * 因此使用绑定 scriptId:tabId 的 tab token（覆盖复用、10 分钟 TTL），缩小暴露面。
  */
 async function getOrCreateTabToken(scriptId: string, tabId: number): Promise<string> {
   await ensureGmTokensLoaded();
+  const existing = gmGuard.getTabToken(scriptId, tabId);
+  if (existing) return existing;
   const token = generateGmToken();
   gmGuard.registerToken(scriptId, token, { tabId, ttlMs: TAB_TOKEN_TTL_MS });
   schedulePersistGmTokens();
@@ -286,16 +323,39 @@ async function isScriptLoggingEnabled(): Promise<boolean> {
   return scriptLoggingEnabledCache;
 }
 
-async function appendScriptLog(entry: Omit<StoredScriptLog, 'id'>): Promise<void> {
+let pendingScriptLogs: StoredScriptLog[] = [];
+let scriptLogFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function queueScriptLog(entry: Omit<StoredScriptLog, 'id'>): void {
+  const newLog: StoredScriptLog = {
+    ...entry,
+    message: String(entry.message || '').substring(0, 2000),
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+  };
+  pendingScriptLogs.push(newLog);
+  if (pendingScriptLogs.length > MAX_PENDING_SCRIPT_LOGS) {
+    pendingScriptLogs.splice(0, pendingScriptLogs.length - MAX_PENDING_SCRIPT_LOGS);
+  }
+  if (!scriptLogFlushTimer) {
+    scriptLogFlushTimer = setTimeout(() => {
+      scriptLogFlushTimer = null;
+      void flushPendingScriptLogs();
+    }, SCRIPT_LOG_FLUSH_MS);
+  }
+}
+
+async function flushPendingScriptLogs(): Promise<void> {
+  if (scriptLogFlushTimer) {
+    clearTimeout(scriptLogFlushTimer);
+    scriptLogFlushTimer = null;
+  }
+  if (pendingScriptLogs.length === 0) return;
+  const batch = pendingScriptLogs;
+  pendingScriptLogs = [];
   try {
     const result = await chrome.storage.local.get([LOG_STORAGE_KEY]);
     let logs: StoredScriptLog[] = Array.isArray(result[LOG_STORAGE_KEY]) ? result[LOG_STORAGE_KEY] : [];
-    const newLog: StoredScriptLog = {
-      ...entry,
-      message: String(entry.message || '').substring(0, 2000),
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
-    };
-    logs.unshift(newLog);
+    logs = [...batch.slice().reverse(), ...logs];
 
     if (logs.length > MAX_TOTAL_LOGS) {
       const grouped = new Map<string, StoredScriptLog[]>();
@@ -311,7 +371,7 @@ async function appendScriptLog(entry: Omit<StoredScriptLog, 'id'>): Promise<void
 
     await chrome.storage.local.set({ [LOG_STORAGE_KEY]: logs });
   } catch (e) {
-    console.warn('[Background] Failed to store script log:', e);
+    console.warn('[Background] Failed to store script logs:', e);
   }
 }
 
@@ -532,12 +592,15 @@ async function isLegacyFullRegistrationEnabled(): Promise<boolean> {
   }
 }
 
-async function buildUserScriptRegistration(script: ScriptInfo): Promise<UserScriptRegistration | null> {
+async function buildUserScriptRegistration(
+  script: ScriptInfo,
+  transport: 'runtime' | 'page'
+): Promise<UserScriptRegistration | null> {
   const config = resolveCompatConfig(script);
   const patterns = buildRegistrationPatterns(config);
   if (patterns.matches.length === 0) return null;
 
-  const token = await getOrCreateInstanceToken(script.id);
+  const token = await rotateInstanceToken(script.id);
   const assets = await loadRuntimeAssets(config.require, config.resources);
   if (assets.warnings.length > 0) {
     console.warn(`[EdgeGenius] Script "${script.name}" asset warnings:`, assets.warnings);
@@ -550,6 +613,7 @@ async function buildUserScriptRegistration(script: ScriptInfo): Promise<UserScri
     js: [{
       code: buildWrappedUserScript(script, {
         token,
+        transport,
         requires: assets.requires,
         resources: assets.resources,
         appVersion: APP_CONFIG.APP_VERSION
@@ -572,10 +636,11 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<{ ok: boolean; fa
   if (!userScriptsApi) return { ok: false, failedIds: [] };
 
   try {
+    const transport: 'runtime' | 'page' = (await ensureGmRuntimeTransport()) ? 'runtime' : 'page';
     const scripts = (await getStoredScripts()).filter((script) => script.enabled);
     const desired = scripts.map((script) => ({
       id: toRegistrationId(script.id),
-      signature: computeScriptRegistrationSignature(script),
+      signature: computeScriptRegistrationSignature(script, transport),
       script
     }));
 
@@ -611,7 +676,7 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<{ ok: boolean; fa
     for (const id of plan.toRegister) {
       const target = desiredById.get(id);
       if (!target) continue;
-      const registration = await buildUserScriptRegistration(target.script);
+      const registration = await buildUserScriptRegistration(target.script, transport);
       if (!registration) {
         delete nextSignatures[id];
         failedIds.add(id);
@@ -734,6 +799,7 @@ async function injectScriptFallback(tabId: number, script: ScriptInfo, config: S
     const assets = await loadRuntimeAssets(config.require, config.resources);
     const wrappedCode = buildWrappedUserScript(script, {
       token,
+      transport: 'page',
       requires: assets.requires,
       resources: assets.resources,
       appVersion: APP_CONFIG.APP_VERSION
@@ -764,18 +830,44 @@ interface GmXhrAuthorization {
   ok: boolean;
   error?: string;
   statusText?: string;
+  config?: ScriptCompatConfig;
+}
+
+async function verifyGmActionNonce(
+  scriptId: string,
+  canonical: string,
+  nonce: string,
+  tabId?: number
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isValidGmNonce(nonce)) {
+    return { ok: false, error: 'Invalid request nonce' };
+  }
+  await ensureGmTokensLoaded();
+  const tokens = gmGuard.getValidTokens(scriptId, tabId);
+  if (tokens.length === 0) {
+    return { ok: false, error: 'Invalid or expired script instance token' };
+  }
+  const valid = tokens.some((token) => verifyGmNonce(token, scriptId, canonical, nonce));
+  if (!valid) {
+    return { ok: false, error: 'Invalid request nonce signature' };
+  }
+  if (!gmGuard.consumeNonce(scriptId, nonce)) {
+    return { ok: false, error: 'Replayed request nonce' };
+  }
+  return { ok: true };
 }
 
 /**
  * GM_xmlhttpRequest 的授权判定：
- * token（脚本实例凭据）→ 一次性 nonce → 脚本启用且匹配当前页面
+ * 一次性 nonce（用当前有效 token 验签）→ 脚本启用且匹配当前页面
  * → @grant GM_xmlhttpRequest → @connect 目标域白名单。
+ * 请求本身不携带 token。
  */
 async function authorizeGmXhrRequest(
   payload: GMXhrPayload,
   sender: chrome.runtime.MessageSender
 ): Promise<GmXhrAuthorization> {
-  const senderTabUrl = sender.tab?.url;
+  const senderTabUrl = sender.tab?.url || sender.url;
   const senderTabId = sender.tab?.id;
 
   if (!senderTabUrl || !isValidUrl(senderTabUrl)) {
@@ -786,16 +878,23 @@ async function authorizeGmXhrRequest(
     return { ok: false, error: `Invalid URL: ${payload.url}`, statusText: 'Invalid URL' };
   }
 
-  if (!payload.scriptId || !isValidGmToken(payload.token) || !isValidGmNonce(payload.nonce)) {
-    return { ok: false, error: 'Missing script instance credentials', statusText: 'Forbidden' };
+  if (!payload.scriptId || !isValidGmNonce(payload.nonce)) {
+    return { ok: false, error: 'Missing script request nonce', statusText: 'Forbidden' };
   }
 
-  await ensureGmTokensLoaded();
-  if (!gmGuard.verify(payload.scriptId, payload.token, senderTabId)) {
-    return { ok: false, error: 'Invalid or expired script instance token', statusText: 'Forbidden' };
-  }
-  if (!gmGuard.consumeNonce(payload.scriptId, payload.nonce)) {
-    return { ok: false, error: 'Replayed request nonce', statusText: 'Forbidden' };
+  const headers = sanitizeGmHeaders(payload.headers);
+  const timeout = typeof payload.timeout === 'number' && Number.isFinite(payload.timeout) ? payload.timeout : 0;
+  const canonical = canonicalizeGmParams({
+    method: payload.method || 'GET',
+    url: payload.url,
+    headers,
+    data: payload.data,
+    binary: Boolean(payload.binary),
+    timeout
+  });
+  const nonceResult = await verifyGmActionNonce(payload.scriptId, canonical, payload.nonce, senderTabId);
+  if (!nonceResult.ok) {
+    return { ok: false, error: nonceResult.error, statusText: 'Forbidden' };
   }
 
   const scripts = await getStoredScripts();
@@ -815,7 +914,7 @@ async function authorizeGmXhrRequest(
     return { ok: false, error: 'Target domain is not allowed by @connect', statusText: 'Forbidden' };
   }
 
-  return { ok: true };
+  return { ok: true, config };
 }
 
 const GM_XHR_RESPONSE_TOO_LARGE = 'Response Too Large';
@@ -824,16 +923,16 @@ async function handleGmXhrRequest(
   payload: GMXhrPayload,
   sender: chrome.runtime.MessageSender
 ): Promise<Record<string, unknown>> {
-  const nonce = payload.nonce;
   const authorization = await authorizeGmXhrRequest(payload, sender);
   if (!authorization.ok) {
     return {
-      nonce,
       error: authorization.error,
       status: 0,
       statusText: authorization.statusText || 'Forbidden'
     };
   }
+  const config = authorization.config as ScriptCompatConfig;
+  const senderTabUrl = sender.tab?.url || sender.url || '';
 
   const requestId = payload.requestId || `anon_${Date.now()}`;
   const requestedTimeout = Number(payload.timeout);
@@ -842,24 +941,79 @@ async function handleGmXhrRequest(
     : GM_XHR_TIMEOUT;
 
   const controller = new AbortController();
-  const entry = { scriptId: payload.scriptId as string, controller, abortedByUser: false };
+  const entry = {
+    scriptId: payload.scriptId as string,
+    tabId: sender.tab?.id,
+    controller,
+    abortedByUser: false
+  };
   gmXhrControllers.set(requestId, entry);
   const timeoutId = setTimeout(() => controller.abort(), timeout);
-  const method = (payload.method || 'GET').toUpperCase();
+
+  let currentUrl = payload.url;
+  let currentMethod = (payload.method || 'GET').toUpperCase();
+  let currentHeaders = sanitizeGmHeaders(payload.headers);
+  let currentData = payload.data;
+  let redirectCount = 0;
 
   try {
-    const response = await fetch(payload.url, {
-      method,
-      headers: payload.headers,
-      body: ['GET', 'HEAD'].includes(method) ? undefined : payload.data,
-      credentials: 'omit',
-      redirect: 'follow',
-      signal: controller.signal
-    });
+    let finalResponse: Response | null = null;
+    while (true) {
+      const response = await fetch(currentUrl, {
+        method: currentMethod,
+        headers: currentHeaders,
+        body: ['GET', 'HEAD'].includes(currentMethod) ? undefined : currentData,
+        credentials: 'omit',
+        redirect: 'manual',
+        signal: controller.signal
+      });
+
+      if (response.type === 'opaqueredirect' || response.status === 0) {
+        return { error: 'Opaque redirect is not allowed', status: 0, statusText: 'Redirect Blocked' };
+      }
+
+      if (isGmRedirectStatus(response.status)) {
+        const decision = evaluateGmRedirect({
+          status: response.status,
+          location: response.headers.get('location'),
+          currentUrl,
+          method: currentMethod,
+          headers: currentHeaders,
+          data: currentData,
+          connect: config.connect,
+          pageUrl: senderTabUrl,
+          redirectCount,
+          maxRedirects: GM_XHR_MAX_REDIRECTS
+        });
+        if (decision.action === 'reject') {
+          return { error: `Redirect blocked: ${decision.reason}`, status: 0, statusText: 'Redirect Blocked' };
+        }
+        currentUrl = decision.url;
+        currentMethod = decision.method;
+        currentHeaders = decision.headers;
+        currentData = decision.data;
+        redirectCount = decision.redirectCount;
+        try {
+          if (response.body) void response.body.cancel().catch(() => {});
+        } catch {
+          // Ignore redirect body cancellation errors
+        }
+        continue;
+      }
+
+      finalResponse = response;
+      break;
+    }
+
+    if (!finalResponse) {
+      return { error: 'No response received', status: 0, statusText: 'Network Error' };
+    }
+    const response = finalResponse;
+    const finalUrl = response.url || currentUrl;
 
     const contentLength = Number(response.headers.get('content-length') || '0');
     if (contentLength > GM_XHR_MAX_RESPONSE_BYTES) {
-      return { nonce, error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
+      return { error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
     }
 
     const responseHeaders = Array.from(response.headers.entries())
@@ -869,39 +1023,36 @@ async function handleGmXhrRequest(
     if (payload.binary) {
       const buffer = await response.arrayBuffer();
       if (buffer.byteLength > GM_XHR_MAX_RESPONSE_BYTES) {
-        return { nonce, error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
+        return { error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
       }
       return {
-        nonce,
         status: response.status,
         statusText: response.statusText,
         responseHeaders,
         responseText: '',
         responseBase64: arrayBufferToBase64(buffer),
-        finalUrl: response.url
+        finalUrl
       };
     }
 
     const text = await response.text();
     if (text.length > GM_XHR_MAX_RESPONSE_BYTES) {
-      return { nonce, error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
+      return { error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
     }
 
     return {
-      nonce,
       status: response.status,
       statusText: response.statusText,
       responseHeaders,
       responseText: text,
-      finalUrl: response.url
+      finalUrl
     };
   } catch (error) {
     if (entry.abortedByUser) {
-      return { nonce, status: 0, statusText: 'Abort', error: 'Aborted' };
+      return { status: 0, statusText: 'Abort', error: 'Aborted' };
     }
     const timedOut = controller.signal.aborted;
     return {
-      nonce,
       status: 0,
       statusText: timedOut ? 'Timeout' : 'Network Error',
       timedOut,
@@ -916,18 +1067,92 @@ async function handleGmXhrRequest(
 }
 
 async function handleGmXhrAbort(
-  payload: { requestId?: string; scriptId?: string; token?: string },
+  payload: { requestId?: string; scriptId?: string; nonce?: string },
   sender: chrome.runtime.MessageSender
 ): Promise<void> {
-  if (!payload.requestId || !payload.scriptId || !isValidGmToken(payload.token)) return;
+  if (!payload.requestId || !payload.scriptId || !isValidGmNonce(payload.nonce)) return;
 
-  await ensureGmTokensLoaded();
-  if (!gmGuard.verify(payload.scriptId, payload.token, sender.tab?.id)) return;
+  const senderTabId = sender.tab?.id;
+  const nonceResult = await verifyGmActionNonce(
+    payload.scriptId,
+    canonicalizeGmAbortParams(payload.requestId),
+    payload.nonce,
+    senderTabId
+  );
+  if (!nonceResult.ok) return;
 
   const entry = gmXhrControllers.get(payload.requestId);
   if (!entry || entry.scriptId !== payload.scriptId) return;
+  if (entry.tabId !== undefined && senderTabId !== undefined && entry.tabId !== senderTabId) return;
   entry.abortedByUser = true;
   entry.controller.abort();
+}
+
+async function handleScriptLogMessage(
+  payload: {
+    scriptId?: string;
+    scriptName?: string;
+    level?: string;
+    message?: string;
+    url?: string;
+    nonce?: string;
+  },
+  sender: chrome.runtime.MessageSender
+): Promise<boolean> {
+  if (!payload || typeof payload.scriptId !== 'string' || payload.scriptId.length === 0 || payload.scriptId.length > 512) {
+    return false;
+  }
+  if (!isValidGmNonce(payload.nonce)) return false;
+  if (typeof payload.message !== 'string' || payload.message.length === 0 || payload.message.length > 2000) {
+    return false;
+  }
+  if (
+    payload.level !== 'log' &&
+    payload.level !== 'warn' &&
+    payload.level !== 'error' &&
+    payload.level !== 'info'
+  ) {
+    return false;
+  }
+
+  const senderTabUrl = sender.tab?.url || sender.url;
+  const senderTabId = sender.tab?.id;
+  if (!senderTabUrl || !isValidUrl(senderTabUrl)) return false;
+
+  const scriptName = typeof payload.scriptName === 'string' && payload.scriptName.length > 0 && payload.scriptName.length <= 256
+    ? payload.scriptName
+    : 'Unknown';
+  const url = typeof payload.url === 'string' && payload.url.length > 0 && payload.url.length <= 8192
+    ? payload.url
+    : senderTabUrl;
+  const canonical = canonicalizeGmLogParams({
+    level: payload.level,
+    message: payload.message,
+    url,
+    scriptName
+  });
+  const nonceResult = await verifyGmActionNonce(payload.scriptId, canonical, payload.nonce, senderTabId);
+  if (!nonceResult.ok) return false;
+
+  const scripts = await getStoredScripts();
+  const script = scripts.find((item) => item.id === payload.scriptId);
+  if (!script || !script.enabled) return false;
+
+  const config = resolveCompatConfig(script);
+  if (!scriptMatchesUrl(senderTabUrl, config)) return false;
+
+  const enabled = await isScriptLoggingEnabled();
+  if (!enabled) return true;
+
+  queueScriptLog({
+    scriptId: payload.scriptId,
+    scriptName,
+    level: payload.level,
+    message: payload.message.substring(0, 2000),
+    url,
+    timestamp: Date.now()
+  });
+  return true;
 }
 
 if (typeof chrome !== 'undefined' && chrome.tabs) {
@@ -973,40 +1198,35 @@ if (typeof chrome !== 'undefined' && chrome.tabs) {
     persistTabScriptCounts();
   });
 
-  chrome.runtime.onMessage.addListener((message: { type: string; payload: unknown }, sender: chrome.runtime.MessageSender, sendResponse: (response?: unknown) => void) => {
+  const extensionMessageListener = (
+    message: { type: string; payload: unknown },
+    sender: chrome.runtime.MessageSender,
+    sendResponse: (response?: unknown) => void
+  ) => {
     if (sender.id && sender.id !== chrome.runtime.id) {
       return false;
     }
 
     if (message.type === 'SCRIPT_LOG') {
       const payload = message.payload as {
-        scriptId: string;
-        scriptName: string;
-        level: 'log' | 'warn' | 'error' | 'info';
-        message: string;
+        scriptId?: string;
+        scriptName?: string;
+        level?: string;
+        message?: string;
         url?: string;
+        nonce?: string;
       };
-      if (payload?.scriptId && payload?.message) {
-        void isScriptLoggingEnabled().then((enabled) => {
-          if (!enabled) return;
-          return appendScriptLog({
-            scriptId: payload.scriptId,
-            scriptName: payload.scriptName || 'Unknown',
-            level: payload.level || 'log',
-            message: payload.message,
-            url: payload.url || sender.tab?.url,
-            timestamp: Date.now()
-          });
-        });
-      }
-      sendResponse({ ok: true });
+      void handleScriptLogMessage(payload, sender)
+        .then((ok) => sendResponse({ ok }))
+        .catch(() => sendResponse({ ok: false }));
       return true;
     }
 
     if (message.type === 'GM_XHR_ABORT') {
-      const payload = message.payload as { requestId?: string; scriptId?: string; token?: string };
-      void handleGmXhrAbort(payload, sender);
-      sendResponse({ ok: true });
+      const payload = message.payload as { requestId?: string; scriptId?: string; nonce?: string };
+      void handleGmXhrAbort(payload, sender)
+        .then(() => sendResponse({ ok: true }))
+        .catch(() => sendResponse({ ok: false }));
       return true;
     }
 
@@ -1018,7 +1238,6 @@ if (typeof chrome !== 'undefined' && chrome.tabs) {
         })
         .catch((error) => {
           sendResponse({
-            nonce: payload.nonce,
             error: error instanceof Error ? error.message : 'Unknown error',
             status: 0,
             statusText: 'Error'
@@ -1068,5 +1287,17 @@ if (typeof chrome !== 'undefined' && chrome.tabs) {
       });
       return true;
     }
-  });
+  };
+
+  chrome.runtime.onMessage.addListener(extensionMessageListener);
+
+  // 原生 userScripts messaging 直连：USER_SCRIPT world 通过 runtime.sendMessage 直达 background
+  const runtimeWithUserScriptMessages = chrome.runtime as unknown as {
+    onUserScriptMessage?: {
+      addListener: (listener: typeof extensionMessageListener) => void;
+    };
+  };
+  if (runtimeWithUserScriptMessages.onUserScriptMessage?.addListener) {
+    runtimeWithUserScriptMessages.onUserScriptMessage.addListener(extensionMessageListener);
+  }
 }

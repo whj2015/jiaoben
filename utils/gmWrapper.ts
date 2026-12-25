@@ -1,5 +1,6 @@
 import { ScriptResource } from '../types';
 import { CompatScriptSource, getGuardPatternSources, resolveCompatConfig } from './scriptMatch';
+import { sha256Hex } from './gmAuth';
 
 export interface GmRequireAsset {
   url: string;
@@ -16,6 +17,8 @@ export interface WrapperBuildOptions {
   token: string;
   /** 扩展版本号，暴露为 GM_info.version */
   appVersion: string;
+  /** 原生 userScripts 链路可用时走 runtime 直连；否则回退页面 postMessage */
+  transport?: 'runtime' | 'page';
   requires?: GmRequireAsset[];
   resources?: GmResourceAsset[];
 }
@@ -59,6 +62,7 @@ export const buildWrappedUserScript = (
     author: meta.author || '',
     appVersion: options.appVersion,
     token: options.token,
+    transport: options.transport || 'page',
     storagePrefix: `GM_${safeId}_`,
     includePatterns: guards.include,
     excludePatterns: guards.exclude,
@@ -95,6 +99,93 @@ export const buildWrappedUserScript = (
   var EG_GM_XHR_ABORT = 'EG_GM_xhr_abort';
   var EG_SCRIPT_LOG_EVENT = 'EG_SCRIPT_LOG';
 
+  var egUseRuntime = egCfg.transport === 'runtime'
+    && typeof chrome !== 'undefined'
+    && chrome.runtime
+    && typeof chrome.runtime.sendMessage === 'function';
+
+  var egSendRuntimeMessage = function (message, callback) {
+    if (!egUseRuntime) {
+      callback(new Error('runtime messaging unavailable'), undefined);
+      return;
+    }
+    var settled = false;
+    var finish = function (err, response) {
+      if (settled) return;
+      settled = true;
+      callback(err, response);
+    };
+    try {
+      var result = chrome.runtime.sendMessage(message, function (response) {
+        var lastError = null;
+        try { lastError = chrome.runtime.lastError || null; } catch (e) {}
+        if (lastError) finish(lastError, undefined);
+        else finish(null, response);
+      });
+      if (result && typeof result.then === 'function') {
+        result.then(function (response) { finish(null, response); }, function (err) { finish(err, undefined); });
+      }
+    } catch (e) {
+      finish(e, undefined);
+    }
+  };
+
+  var egSha256Hex = ${sha256Hex.toString()};
+
+  var egCreateNonce = function () {
+    var bytes = new Uint8Array(16);
+    try {
+      crypto.getRandomValues(bytes);
+    } catch (e) {
+      for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    }
+    var output = '';
+    for (var j = 0; j < bytes.length; j++) {
+      output += ('0' + bytes[j].toString(16)).slice(-2);
+    }
+    return output;
+  };
+
+  var egSanitizeHeaders = function (headers) {
+    if (!headers || typeof headers !== 'object') return undefined;
+    var result = {};
+    var count = 0;
+    for (var key in headers) {
+      if (!Object.prototype.hasOwnProperty.call(headers, key)) continue;
+      if (count >= 100) break;
+      if (typeof key !== 'string' || key.length === 0 || key.length > 256) continue;
+      var value = headers[key];
+      if (typeof value !== 'string' && typeof value !== 'number') continue;
+      result[key] = String(value).substring(0, 4096);
+      count += 1;
+    }
+    return Object.keys(result).length > 0 ? result : undefined;
+  };
+
+  var egCanonicalizeParams = function (params) {
+    var method = (params.method || 'GET').toUpperCase();
+    var headers = params.headers
+      ? Object.keys(params.headers).sort().map(function (key) { return [key, params.headers[key]]; })
+      : null;
+    var data = (params.data === undefined || params.data === null) ? null : String(params.data);
+    var binary = params.binary ? 1 : 0;
+    var timeout = (typeof params.timeout === 'number' && params.timeout > 0) ? params.timeout : 0;
+    return JSON.stringify([method, params.url || '', headers, data, binary, timeout]);
+  };
+
+  var egCanonicalizeLog = function (params) {
+    return JSON.stringify([params.level || 'log', params.message || '', params.url || '', params.scriptName || '']);
+  };
+
+  var egCanonicalizeAbort = function (requestId) {
+    return JSON.stringify([requestId || '']);
+  };
+
+  var egBuildNonce = function (canonical) {
+    var randomHex = egCreateNonce();
+    return randomHex + '.' + egSha256Hex(egCfg.token + '|' + egCfg.scriptId + '|' + canonical + '|' + randomHex);
+  };
+
   var egMatches = function (sources) {
     if (!sources || !sources.length) return false;
     var href = window.location.href;
@@ -119,14 +210,39 @@ export const buildWrappedUserScript = (
         if (value instanceof Error) { parts.push(value.name + ': ' + value.message); continue; }
         try { parts.push(JSON.stringify(value)); } catch (e) { parts.push(String(value)); }
       }
-      window.postMessage({
-        type: EG_SCRIPT_LOG_EVENT,
+      var message = parts.join(' ').substring(0, 2000);
+      var logUrl = window.location.href;
+      var logPayload = {
         scriptId: egCfg.scriptId,
         scriptName: egCfg.name,
         level: level,
-        message: parts.join(' '),
-        url: window.location.href
-      }, egTargetOrigin);
+        message: message,
+        url: logUrl
+      };
+      var logNonce = egBuildNonce(egCanonicalizeLog(logPayload));
+      if (egUseRuntime) {
+        egSendRuntimeMessage({
+          type: 'SCRIPT_LOG',
+          payload: {
+            scriptId: logPayload.scriptId,
+            scriptName: logPayload.scriptName,
+            level: logPayload.level,
+            message: logPayload.message,
+            url: logPayload.url,
+            nonce: logNonce
+          }
+        }, function () {});
+      } else {
+        window.postMessage({
+          type: EG_SCRIPT_LOG_EVENT,
+          scriptId: logPayload.scriptId,
+          scriptName: logPayload.scriptName,
+          level: logPayload.level,
+          message: logPayload.message,
+          url: logPayload.url,
+          nonce: logNonce
+        }, egTargetOrigin);
+      }
     } catch (e) {}
   };
 
@@ -422,20 +538,6 @@ export const buildWrappedUserScript = (
   };
 
   // ---------------- GM_xmlhttpRequest ----------------
-  var egCreateNonce = function () {
-    var bytes = new Uint8Array(16);
-    try {
-      crypto.getRandomValues(bytes);
-    } catch (e) {
-      for (var i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
-    }
-    var output = '';
-    for (var j = 0; j < bytes.length; j++) {
-      output += ('0' + bytes[j].toString(16)).slice(-2);
-    }
-    return output;
-  };
-
   var egSerializeBody = function (data) {
     if (data === undefined || data === null) return undefined;
     if (typeof data === 'string') return data;
@@ -459,10 +561,12 @@ export const buildWrappedUserScript = (
     if (!opts.url || typeof opts.url !== 'string') throw new Error('GM_xmlhttpRequest: url is required');
 
     var requestId = 'eg_' + egCreateNonce();
-    var requestNonce = egCreateNonce();
     var responseType = opts.responseType || 'text';
     var wantsBinary = responseType === 'arraybuffer' || responseType === 'blob' || Boolean(opts.binary);
     var timeout = typeof opts.timeout === 'number' && opts.timeout > 0 ? opts.timeout : 0;
+    var method = (typeof opts.method === 'string' ? opts.method : 'GET').toUpperCase();
+    var headers = egSanitizeHeaders(opts.headers);
+    var data = egSerializeBody(opts.data);
     var finished = false;
     var timer = null;
 
@@ -481,22 +585,26 @@ export const buildWrappedUserScript = (
     };
 
     var postAbort = function () {
+      var abortNonce = egBuildNonce(egCanonicalizeAbort(requestId));
       try {
-        window.postMessage({
-          type: EG_GM_XHR_ABORT,
-          requestId: requestId,
-          scriptId: egCfg.scriptId,
-          token: egCfg.token
-        }, egTargetOrigin);
+        if (egUseRuntime) {
+          egSendRuntimeMessage({
+            type: 'GM_XHR_ABORT',
+            payload: { requestId: requestId, scriptId: egCfg.scriptId, nonce: abortNonce }
+          }, function () {});
+        } else {
+          window.postMessage({
+            type: EG_GM_XHR_ABORT,
+            requestId: requestId,
+            scriptId: egCfg.scriptId,
+            nonce: abortNonce
+          }, egTargetOrigin);
+        }
       } catch (e) {}
     };
 
-    var handler = function (event) {
-      if (event.source !== window) return;
-      if (window.location.origin !== 'null' && event.origin !== window.location.origin) return;
-      var data = event.data;
-      if (!data || data.type !== EG_GM_XHR_RESPONSE) return;
-      if (data.requestId !== requestId || data.nonce !== requestNonce || finished) return;
+    var handleResponse = function (data) {
+      if (!data || finished) return;
 
       if (data.error) {
         var isTimeout = Boolean(data.timedOut) || String(data.statusText || '').toLowerCase().indexOf('timeout') >= 0;
@@ -557,6 +665,15 @@ export const buildWrappedUserScript = (
       }
     };
 
+    var handler = function (event) {
+      if (event.source !== window) return;
+      if (window.location.origin !== 'null' && event.origin !== window.location.origin) return;
+      var data = event.data;
+      if (!data || data.type !== EG_GM_XHR_RESPONSE) return;
+      if (data.requestId !== requestId || finished) return;
+      handleResponse(data);
+    };
+
     if (typeof opts.onreadystatechange === 'function') {
       try { opts.onreadystatechange({ readyState: 1, status: 0, statusText: '', context: opts.context }); } catch (e) {}
     }
@@ -564,7 +681,9 @@ export const buildWrappedUserScript = (
       try { opts.onloadstart({ readyState: 1, status: 0, context: opts.context }); } catch (e) {}
     }
 
-    window.addEventListener('message', handler);
+    if (!egUseRuntime) {
+      window.addEventListener('message', handler);
+    }
 
     if (timeout) {
       timer = setTimeout(function () {
@@ -583,20 +702,56 @@ export const buildWrappedUserScript = (
       }, timeout);
     }
 
-    try {
-      window.postMessage({
-        type: EG_GM_XHR_REQUEST,
-        requestId: requestId,
-        nonce: requestNonce,
-        scriptId: egCfg.scriptId,
-        token: egCfg.token,
-        method: opts.method || 'GET',
+    var requestPayload = {
+      requestId: requestId,
+      scriptId: egCfg.scriptId,
+      nonce: egBuildNonce(egCanonicalizeParams({
+        method: method,
         url: opts.url,
-        headers: opts.headers,
-        data: egSerializeBody(opts.data),
+        headers: headers,
+        data: data,
         binary: wantsBinary,
         timeout: timeout
-      }, egTargetOrigin);
+      })),
+      method: method,
+      url: opts.url,
+      headers: headers,
+      data: data,
+      binary: wantsBinary,
+      timeout: timeout
+    };
+
+    try {
+      if (egUseRuntime) {
+        egSendRuntimeMessage({ type: 'GM_XHR', payload: requestPayload }, function (err, response) {
+          if (finished) return;
+          if (err) {
+            finish(opts.onerror, {
+              finalUrl: opts.url,
+              readyState: 4,
+              status: 0,
+              statusText: 'Error',
+              error: err && err.message ? err.message : String(err),
+              context: opts.context
+            });
+            return;
+          }
+          handleResponse(response);
+        });
+      } else {
+        window.postMessage({
+          type: EG_GM_XHR_REQUEST,
+          requestId: requestPayload.requestId,
+          nonce: requestPayload.nonce,
+          scriptId: requestPayload.scriptId,
+          method: requestPayload.method,
+          url: requestPayload.url,
+          headers: requestPayload.headers,
+          data: requestPayload.data,
+          binary: requestPayload.binary,
+          timeout: requestPayload.timeout
+        }, egTargetOrigin);
+      }
     } catch (e) {
       finish(opts.onerror, {
         finalUrl: opts.url,

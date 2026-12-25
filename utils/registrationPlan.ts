@@ -55,13 +55,17 @@ export interface RegistrationSignatureSource {
   require?: string[];
   connect?: string[];
   noFrames?: boolean;
+  transport?: string;
 }
 
 /**
  * 脚本注册签名：只随「会影响注册内容」的字段变化。
  * 不含注册时随机生成的 token，因此可跨 Service Worker 冷启动复用。
  */
-export function computeScriptRegistrationSignature(script: RegistrationSignatureSource): string {
+export function computeScriptRegistrationSignature(
+  script: RegistrationSignatureSource,
+  transport: string = ''
+): string {
   const relevant = {
     id: script.id,
     enabled: Boolean(script.enabled),
@@ -77,7 +81,8 @@ export function computeScriptRegistrationSignature(script: RegistrationSignature
     grant: script.grant || [],
     require: script.require || [],
     connect: script.connect || [],
-    noFrames: Boolean(script.noFrames)
+    noFrames: Boolean(script.noFrames),
+    transport
   };
   return `${relevant.updatedAt}:${fnv1a(JSON.stringify(relevant))}`;
 }

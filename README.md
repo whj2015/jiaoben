@@ -282,7 +282,10 @@ EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容
 
 ### 安全边界
 
-- `GM_xmlhttpRequest` 采用「脚本实例 token + 一次性 nonce」调用链：token 由 background 在注册脚本时生成并写入包装代码，页面读不到；每次请求附带一次性 nonce，background 校验 token、nonce、脚本是否启用且匹配当前页面、是否 `@grant GM_xmlhttpRequest`、`@connect` 是否允许目标域，任一不满足即拒绝。
+- **原生链路（推荐）**：`chrome.userScripts.configureWorld({ messaging: true })` 配置成功后，包装层通过 `transport: 'runtime'` 使用 `chrome.runtime.sendMessage` 直连 background（`onUserScriptMessage`），完全不经过 `window.postMessage`。脚本实例 token 只嵌入 `USER_SCRIPT` world 的包装代码，页面读不到 token，也观察不到请求/响应消息；请求、abort、日志均不携带 token，响应也不回显 nonce。
+- **一次性 nonce 绑定**：包装层用实例 token + scriptId + 规范化参数（method/url/headers/data/binary/timeout；日志为 level/message/url/scriptName）计算 nonce；background 用当前有效 token 验签后一次性消费，重放、篡改参数或换脚本都会失败。`SCRIPT_LOG` 复用同一套 nonce 鉴权，并校验脚本启用与当前页面匹配。
+- **重定向与连接白名单**：`GM_xmlhttpRequest` 使用 `redirect: 'manual'` 逐跳校验 `Location` 与最终 URL，只允许 `http(s)` 且通过 `@connect` 的地址；越权、非 http(s)、超跳数、opaque redirect 一律拒绝；303/301/302 时 POST 降级为 GET 并清理 body 相关头。
+- **executeScript 回退链路（已知限制）**：原生 messaging 不可用时回退页面 `postMessage` 通道，脚本运行在页面主世界（MAIN），页面可以观察包装代码与消息（包括嵌入的 token 与响应正文）；此时使用绑定 `scriptId:tabId` 的 tab token（覆盖复用、10 分钟 TTL）缩小暴露面，建议在扩展详情页启用「用户脚本」权限以使用原生链路。
 - `@require` / `@resource` 在注册阶段预取并内联，运行时不需要 `eval`，也不会放宽 manifest CSP。
 - manifest 权限与 v3.5.0 保持一致（未新增权限）。
 
@@ -294,7 +297,7 @@ EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容
 - `@grant` 仅用于 `GM_xmlhttpRequest` 的授权判定，其余 GM API 始终注入（与 Tampermonkey 的 `@grant none` 隐藏行为不同）。
 - `GM_registerMenuCommand` 只登记命令，扩展暂未提供命令菜单入口。
 - 严格 CSP 站点（如 github.com）上，未开启「用户脚本」权限时的 `executeScript` 回退注入会被页面 CSP 拦截（内联 `<script>` 无法执行）；开启原生 `userScripts` 后整页加载不受影响，且 SPA 路由变化不再触发内联重注入（v3.6.2 起）。
-- 使用 `executeScript` 回退注入时脚本运行在页面主世界（MAIN），隔离性弱于 `chrome.userScripts`，建议在扩展详情页启用「用户脚本」权限。
+- 使用 `executeScript` 回退注入时脚本运行在页面主世界（MAIN），隔离性弱于 `chrome.userScripts`，页面可观察包装代码与消息，属已知限制；建议在扩展详情页启用「用户脚本」权限。
 
 ---
 
