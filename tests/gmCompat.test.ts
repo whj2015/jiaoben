@@ -165,7 +165,7 @@ describe('URL matching engine', () => {
     expect(isConnectAllowed(['self'], 'https://site.com/same', 'https://site.com/page')).toBe(true);
   });
 
-  it('merges stored fields with code metadata, code wins', () => {
+  it('uses only header directives when a valid UserScript header exists', () => {
     const config = resolveCompatConfig({
       code: `// ==UserScript==
 // @name Meta Name
@@ -179,9 +179,61 @@ describe('URL matching engine', () => {
 
     expect(config.match).toEqual([]);
     expect(config.include).toEqual(['https://example.com/app/*']);
-    expect(config.noFrames).toBe(true);
+    expect(config.noFrames).toBe(false);
     expect(grantsGMXmlHttpRequest(config.grant)).toBe(true);
     expect(grantsGMXmlHttpRequest(['GM.getValue'])).toBe(false);
+  });
+
+  it('clears stored directives removed from the header (delete directive)', () => {
+    const config = resolveCompatConfig({
+      code: `// ==UserScript==
+// @name Meta Name
+// ==/UserScript==`,
+      match: ['*://*/*'],
+      include: ['https://stale.example.com/*'],
+      exclude: ['*://old.example.com/*'],
+      excludeMatch: ['*://old2.example.com/*'],
+      grant: ['GM_xmlhttpRequest'],
+      require: ['https://old.example.com/lib.js'],
+      resource: [{ name: 'old', url: 'https://old.example.com/a.png' }],
+      connect: ['old.example.com'],
+      noFrames: true,
+      runAt: 'document-start'
+    });
+
+    expect(config.match).toEqual([]);
+    expect(config.include).toEqual([]);
+    expect(config.exclude).toEqual([]);
+    expect(config.excludeMatch).toEqual([]);
+    expect(config.grant).toEqual([]);
+    expect(config.require).toEqual([]);
+    expect(config.resources).toEqual([]);
+    expect(config.connect).toEqual([]);
+    expect(config.noFrames).toBe(false);
+    expect(config.runAt).toBe('document-idle');
+  });
+
+  it('falls back to stored fields only for legacy headerless scripts', () => {
+    const config = resolveCompatConfig({
+      code: 'console.log("legacy")',
+      match: ['https://legacy.example.com/*'],
+      grant: ['GM_xmlhttpRequest'],
+      noFrames: true,
+      runAt: 'document-start'
+    });
+
+    expect(config.match).toEqual(['https://legacy.example.com/*']);
+    expect(grantsGMXmlHttpRequest(config.grant)).toBe(true);
+    expect(config.noFrames).toBe(true);
+    expect(config.runAt).toBe('document-start');
+  });
+
+  it('accepts GM_download grants for GM_xmlhttpRequest authorization', () => {
+    expect(grantsGMXmlHttpRequest(['GM_download'])).toBe(true);
+    expect(grantsGMXmlHttpRequest(['gm_download'])).toBe(true);
+    expect(grantsGMXmlHttpRequest(['GM.download'])).toBe(true);
+    expect(grantsGMXmlHttpRequest(['gm.download'])).toBe(true);
+    expect(grantsGMXmlHttpRequest(['GM_setValue'])).toBe(false);
   });
 });
 

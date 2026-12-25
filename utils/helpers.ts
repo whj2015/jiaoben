@@ -14,11 +14,9 @@ export const validateFilename = (filename: string, maxLength: number = 200): boo
   if (filename.trim().length === 0) return false;
   if (filename.length > maxLength) return false;
   
-  const invalidChars = /[<>:"/\\|?*\x00-\x1F\x7F]/;
-  if (invalidChars.test(filename)) return false;
-  
-  const reservedNames = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
-  if (reservedNames.test(filename.split('.')[0])) return false;
+  // @name 仅限制控制字符；文件名清洗交给 toScriptFileName 统一处理
+  const controlChars = /[\x00-\x1F\x7F]/;
+  if (controlChars.test(filename)) return false;
   
   return true;
 };

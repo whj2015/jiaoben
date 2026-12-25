@@ -44,18 +44,25 @@ export function createGenerationTask(params: CreateTaskParams): AIGenerationTask
   };
 }
 
+export function isTaskGenerating(task: AIGenerationTask | null | undefined): boolean {
+  return Boolean(task && task.status === 'generating');
+}
+
 export function setTaskProgress(task: AIGenerationTask): void {
+  if (!isTaskGenerating(task)) return;
   task.progressKey = TASK_PROGRESS.generating;
   task.progressMeta = task.generatedCode.split('\n').length;
 }
 
 /** 追加流式片段（保留原始输出，完成时统一剥离代码围栏）。 */
 export function appendTaskChunk(task: AIGenerationTask, text: string): void {
+  if (!isTaskGenerating(task)) return;
   task.generatedCode += text;
   setTaskProgress(task);
 }
 
 export function markTaskCompleted(task: AIGenerationTask): void {
+  if (!isTaskGenerating(task)) return;
   task.generatedCode = stripMarkdownCodeFences(task.generatedCode);
   task.status = 'completed';
   task.progressKey = TASK_PROGRESS.completed;
@@ -63,6 +70,7 @@ export function markTaskCompleted(task: AIGenerationTask): void {
 }
 
 export function markTaskFailed(task: AIGenerationTask, error: unknown): void {
+  if (!isTaskGenerating(task)) return;
   const message = error instanceof Error ? error.message : String(error);
   task.status = 'error';
   task.error = message === 'MISSING_API_KEY' ? 'MISSING_API_KEY' : message;
@@ -71,6 +79,7 @@ export function markTaskFailed(task: AIGenerationTask, error: unknown): void {
 }
 
 export function markTaskCancelled(task: AIGenerationTask): void {
+  if (!isTaskGenerating(task)) return;
   task.status = 'error';
   task.error = TASK_ERROR.cancelled;
   task.progressKey = TASK_PROGRESS.cancelled;

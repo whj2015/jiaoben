@@ -2,6 +2,7 @@ import { AIGenerationStatus, AIGenerationTask } from '../types';
 import { generateScriptWithAI } from './ai';
 import {
   createGenerationTask,
+  isTaskGenerating,
   markTaskCancelled,
   markTaskCompleted,
   markTaskFailed,
@@ -16,12 +17,16 @@ const isExtensionRuntime =
   typeof chrome.runtime.sendMessage === 'function';
 
 let webTask: AIGenerationTask | null = null;
-let webGenerationCancelled = false;
+let webGenerationId = 0;
 let webAbortController: AbortController | null = null;
 let webRawOutput = '';
 
 function getWebStatus(): AIGenerationStatus {
   return toGenerationStatus(webTask);
+}
+
+function isActiveWebTask(task: AIGenerationTask, generationId: number): boolean {
+  return webGenerationId === generationId && webTask === task && isTaskGenerating(task);
 }
 
 async function sendMessage<T>(type: string, payload?: unknown): Promise<T> {
@@ -53,41 +58,37 @@ export async function startAIGeneration(
     });
   }
 
-  if (webTask?.status === 'generating') {
+  if (webTask && isTaskGenerating(webTask)) {
     return getWebStatus();
   }
 
-  webGenerationCancelled = false;
+  const generationId = ++webGenerationId;
   webRawOutput = '';
-  webAbortController = new AbortController();
-  webTask = createGenerationTask({ scriptId, scriptName, requirement, currentCode, contextUrl });
-
-  const controller = webAbortController;
+  const controller = new AbortController();
+  webAbortController = controller;
+  const task = createGenerationTask({ scriptId, scriptName, requirement, currentCode, contextUrl });
+  webTask = task;
 
   generateScriptWithAI(
     requirement,
     (chunk) => {
-      if (webGenerationCancelled || !webTask) return;
+      if (!isActiveWebTask(task, generationId)) return;
       webRawOutput += chunk;
-      webTask.generatedCode = stripMarkdownCodeFences(webRawOutput);
-      setTaskProgress(webTask);
+      task.generatedCode = stripMarkdownCodeFences(webRawOutput);
+      setTaskProgress(task);
     },
     currentCode,
     contextUrl,
     controller.signal
   )
     .then(() => {
-      if (!webGenerationCancelled && webTask) {
-        markTaskCompleted(webTask);
-      }
+      if (!isActiveWebTask(task, generationId)) return;
+      markTaskCompleted(task);
     })
     .catch((error: unknown) => {
-      if (webGenerationCancelled || (error instanceof Error && error.name === 'AbortError')) {
-        return;
-      }
-      if (webTask) {
-        markTaskFailed(webTask, error);
-      }
+      if (!isActiveWebTask(task, generationId)) return;
+      if (error instanceof Error && error.name === 'AbortError') return;
+      markTaskFailed(task, error);
     })
     .finally(() => {
       if (webAbortController === controller) {
@@ -109,13 +110,14 @@ export async function cancelAIGeneration(): Promise<AIGenerationStatus> {
   if (isExtensionRuntime) {
     return sendMessage<AIGenerationStatus>('AI_GENERATE_CANCEL');
   }
-  webGenerationCancelled = true;
+  webGenerationId += 1;
   if (webAbortController) {
     webAbortController.abort();
     webAbortController = null;
   }
-  if (webTask) {
-    markTaskCancelled(webTask);
+  const task = webTask;
+  if (task && isTaskGenerating(task)) {
+    markTaskCancelled(task);
   }
   return getWebStatus();
 }
@@ -125,7 +127,8 @@ export async function completeAIGeneration(): Promise<AIGenerationStatus> {
     return sendMessage<AIGenerationStatus>('AI_GENERATE_COMPLETE');
   }
   const status = getWebStatus();
-  if (webTask && webTask.status !== 'generating') {
+  if (webTask && !isTaskGenerating(webTask)) {
+    webGenerationId += 1;
     webTask = null;
     webRawOutput = '';
   }

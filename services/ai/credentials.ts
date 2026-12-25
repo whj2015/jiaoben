@@ -1,10 +1,10 @@
 /**
  * AI 凭据解析：Service Worker 与 popup 共用同一套读取/解密逻辑。
- * 优先读 chrome.storage.local，缺省时回退 chrome.storage.sync（web 环境回退 localStorage）。
+ * 仅以 chrome.storage.local 为事实源，清空后不会从 sync 旧值复活。
  */
 
 import { AIProvider, CustomAIConfig } from '../../types';
-import { chromeStorageGet, chromeStorageSyncGet } from '../../utils/chromeApi';
+import { chromeStorageGet } from '../../utils/chromeApi';
 import { decryptText, getDeviceKeyForServiceWorker } from '../../utils/encryption';
 
 export interface AIProviderCredentials {
@@ -13,14 +13,13 @@ export interface AIProviderCredentials {
   customConfig: CustomAIConfig | null;
 }
 
-async function readLocalThenSync<T>(key: string): Promise<T | undefined> {
+async function readLocalCredential<T>(key: string): Promise<T | undefined> {
   const local = await chromeStorageGet<T>([key]);
   const localValue = local[key];
   if (localValue !== undefined && localValue !== null && localValue !== '') {
     return localValue;
   }
-  const sync = await chromeStorageSyncGet<T>([key]);
-  return sync[key];
+  return undefined;
 }
 
 async function decryptStoredText(encrypted?: string): Promise<string> {
@@ -51,7 +50,7 @@ async function getStoredProvider(): Promise<AIProvider> {
 
 async function getStoredDeepSeekKey(): Promise<string> {
   try {
-    const encrypted = await readLocalThenSync<string>('deepseek_api_key');
+    const encrypted = await readLocalCredential<string>('deepseek_api_key');
     return await decryptStoredText(encrypted);
   } catch {
     return '';
@@ -61,7 +60,7 @@ async function getStoredDeepSeekKey(): Promise<string> {
 async function getStoredCustomAIConfig(): Promise<CustomAIConfig> {
   const emptyConfig: CustomAIConfig = { apiUrl: '', apiKey: '', model: '' };
   try {
-    const config = await readLocalThenSync<CustomAIConfig>('custom_ai_config');
+    const config = await readLocalCredential<CustomAIConfig>('custom_ai_config');
     if (!config) return emptyConfig;
     return {
       ...config,

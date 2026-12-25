@@ -1,5 +1,6 @@
 import { GitHubUser, GitHubSession } from '../types';
 import { encryptText, decryptText } from '../utils/encryption';
+import { AppError, createAuthError, createGitHubError, createNetworkError, createRateLimitError, createTimeoutError } from '../utils/errors';
 import { 
   chromeStorageGet, 
   chromeStorageSet, 
@@ -7,6 +8,7 @@ import {
 } from '../utils/chromeApi';
 
 const GITHUB_API_BASE = 'https://api.github.com';
+const GITHUB_AUTH_TIMEOUT_MS = 15000;
 const SESSION_STORAGE_KEY = 'github_auth_session';
 const USER_STORAGE_KEY = 'github_auth_user';
 const TOKEN_STORAGE_KEY = 'github_pat_token';
@@ -51,6 +53,8 @@ export async function validateToken(token: string): Promise<GitHubUser> {
     throw new Error('Token is required');
   }
 
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), GITHUB_AUTH_TIMEOUT_MS);
   try {
     const response = await fetch(`${GITHUB_API_BASE}/user`, {
       method: 'GET',
@@ -58,26 +62,33 @@ export async function validateToken(token: string): Promise<GitHubUser> {
         'Authorization': `token ${token}`,
         'Accept': 'application/vnd.github.v3+json',
         'User-Agent': USER_AGENT
-      }
+      },
+      signal: controller.signal
     });
 
     if (!response.ok) {
       if (response.status === 401) {
-        throw new Error('Invalid or expired token');
+        throw createAuthError('Invalid or expired token');
       }
       if (response.status === 403) {
-        throw new Error('API rate limit exceeded');
+        throw createRateLimitError('API rate limit exceeded');
       }
-      throw new Error(`API request failed with status ${response.status}`);
+      throw createGitHubError(`API request failed with status ${response.status}`, response.status);
     }
 
     const user: GitHubUser = await response.json();
     return user;
   } catch (error) {
-    if (error instanceof Error) {
-      throw error;
+    if (error instanceof AppError) throw error;
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      throw createTimeoutError('GitHub request timeout');
     }
-    throw new Error('Failed to validate token');
+    if (error instanceof Error) {
+      throw createNetworkError(error.message);
+    }
+    throw createNetworkError('Failed to validate token');
+  } finally {
+    clearTimeout(timeout);
   }
 }
 

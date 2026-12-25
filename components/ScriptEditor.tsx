@@ -50,6 +50,9 @@ import { hasValidMetadata } from '../utils/metadata';
 import { useAIGeneration } from '../hooks/useAIGeneration';
 import { useToast } from './Toast';
 import { generateSecurityReport } from '../utils/scriptSecurity';
+import { isGitHubAuthenticated } from '../services/githubAuth';
+import { deleteScriptFromRepo } from '../services/githubRepo';
+import { removeCloudScriptName } from '../utils/cloudCache';
 
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_PROMPT_LENGTH = 5000;
@@ -314,6 +317,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const preAICodeRef = useRef<string | null>(null);
+  const lastSavedNameRef = useRef<string>(initialScript?.name || '');
   const isMountedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
@@ -419,6 +423,25 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         await saveScript(script);
         if (!isMountedRef.current) return true;
 
+        // 改名后清理旧云端文件，避免下次同步把旧文件重新导入
+        const previousName = lastSavedNameRef.current;
+        const newName = script.name;
+        lastSavedNameRef.current = newName;
+        if (localScriptId && previousName && newName && previousName !== newName) {
+          try {
+            if (await isGitHubAuthenticated()) {
+              const deletion = await deleteScriptFromRepo(previousName);
+              if (deletion.success) {
+                await removeCloudScriptName(previousName);
+              } else {
+                console.warn('[ScriptEditor] Failed to delete old cloud file after rename:', deletion.error);
+              }
+            }
+          } catch (renameError) {
+            console.warn('[ScriptEditor] Failed to delete old cloud file after rename:', renameError);
+          }
+        }
+
         clearEditorDraft(script.id);
         clearEditorDraft(localScriptId);
         setSavedCode(versioned.code);
@@ -431,9 +454,10 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
         await refreshHistoryFromStorage(script.id);
         return true;
-      } catch {
+      } catch (err) {
         if (isMountedRef.current) {
-          setError(t('failedToSave'));
+          const quotaExceeded = err instanceof Error && err.message === 'storageQuotaExceeded';
+          setError(quotaExceeded ? t('storageQuotaExceeded') : t('failedToSave'));
           setIsMissingKeyError(false);
         }
         return false;
@@ -542,6 +566,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     setSavedCode(initialCode);
     setLocalScriptId(initialScript?.id);
     setScriptName(initialScript?.name || '');
+    lastSavedNameRef.current = initialScript?.name || '';
     setHistoryList(initialScript?.history || []);
     setPendingReview(null);
     setAiPreview('');

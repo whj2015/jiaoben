@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { Language } from '../types';
 import { getStoredLanguage, setStoredLanguage } from '../services/scriptService';
+import { AppError, ErrorCodes } from './errors';
 
 export const translations = {
   [Language.EN]: {
@@ -46,6 +47,7 @@ export const translations = {
     editorNew: 'New Script',
     save: 'Save',
     failedToSave: 'Failed to save.',
+    storageQuotaExceeded: 'Storage quota exceeded. Delete old scripts or history and try again.',
     promptPlaceholder: 'Describe functionality...',
     promptUpdatePlaceholder: 'Describe changes...',
     aiError: 'AI Error',
@@ -77,7 +79,7 @@ export const translations = {
     aiPreviewReadonly: 'Generating · read-only preview',
     syncConflictTitle: 'Cloud scripts differ from local edits',
     syncConflictDesc: 'Continuing will overwrite your local changes with the cloud version.',
-    syncConflictMeta: 'local v{local} → cloud v{cloud} · +{added} -{removed}',
+    syncConflictMeta: 'local v{{local}} → cloud v{{cloud}} · +{{added}} -{{removed}}',
     syncConflictOverwrite: 'Overwrite with cloud',
     syncConflictSkip: 'Keep local',
     syncConflictCancel: 'Cancel',
@@ -171,14 +173,19 @@ export const translations = {
     gitHubCreatingRepo: 'Creating repository...',
     gitHubUploadingScripts: 'Uploading local scripts...',
     gitHubDownloadFailed: 'Download failed',
+    gitHubNotLoggedIn: 'GitHub is not logged in. Please sign in from Settings.',
+    gitHubRateLimited: 'GitHub API rate limit exceeded. Please try again later.',
+    gitHubNetworkError: 'Network error. Please check your connection and try again.',
+    gitHubRequestTimeout: 'GitHub request timed out. Please try again.',
+    cloudDeleteFailed: 'Failed to delete from cloud; the local script was kept. Please retry: ',
     
     // Cloud
     cloud: 'Cloud',
     
     // Security
     securityDangerousScript: 'This script contains potentially dangerous operations',
-    securityDangerWarning: 'This script contains potentially dangerous operations: {descriptions}. Make sure the source is trustworthy.',
-    securityPermissionWarning: 'This script requires the following permissions: {descriptions}',
+    securityDangerWarning: 'This script contains potentially dangerous operations: {{descriptions}}. Make sure the source is trustworthy.',
+    securityPermissionWarning: 'This script requires the following permissions: {{descriptions}}',
     securityEval: 'Uses eval() to execute code dynamically',
     securityNewFunction: 'Uses the Function constructor to execute code dynamically',
     securityCookie: 'Reads or modifies cookies',
@@ -251,6 +258,7 @@ export const translations = {
     editorNew: '新建脚本',
     save: '保存',
     failedToSave: '保存失败',
+    storageQuotaExceeded: '存储空间不足，请删除部分脚本或历史记录后重试。',
     promptPlaceholder: '描述脚本功能...',
     promptUpdatePlaceholder: '描述修改需求...',
     aiError: 'AI 错误',
@@ -282,7 +290,7 @@ export const translations = {
     aiPreviewReadonly: '生成中 · 只读预览',
     syncConflictTitle: '云端存在同名脚本',
     syncConflictDesc: '以下脚本在云端与本地都有改动，继续将用云端版本覆盖本地内容。',
-    syncConflictMeta: '本地 v{local} → 云端 v{cloud} · +{added} -{removed}',
+    syncConflictMeta: '本地 v{{local}} → 云端 v{{cloud}} · +{{added}} -{{removed}}',
     syncConflictOverwrite: '用云端覆盖',
     syncConflictSkip: '保留本地',
     syncConflictCancel: '取消同步',
@@ -374,14 +382,19 @@ export const translations = {
     gitHubCreatingRepo: '正在创建仓库...',
     gitHubUploadingScripts: '正在上传本地脚本...',
     gitHubDownloadFailed: '下载失败',
+    gitHubNotLoggedIn: 'GitHub 未登录，请先在设置中登录。',
+    gitHubRateLimited: 'GitHub API 请求过于频繁，请稍后重试。',
+    gitHubNetworkError: '网络请求失败，请检查网络连接后重试。',
+    gitHubRequestTimeout: 'GitHub 请求超时，请稍后重试。',
+    cloudDeleteFailed: '云端删除失败，本地脚本已保留，请重试：',
     
     // Cloud
     cloud: '云端',
     
     // Security
     securityDangerousScript: '此脚本包含潜在危险操作',
-    securityDangerWarning: '此脚本包含潜在危险操作：{descriptions}。请确保脚本来源可信。',
-    securityPermissionWarning: '此脚本需要以下权限：{descriptions}',
+    securityDangerWarning: '此脚本包含潜在危险操作：{{descriptions}}。请确保脚本来源可信。',
+    securityPermissionWarning: '此脚本需要以下权限：{{descriptions}}',
     securityEval: '使用 eval() 动态执行代码',
     securityNewFunction: '使用 Function 构造函数动态执行代码',
     securityCookie: '访问或修改 Cookie',
@@ -454,6 +467,7 @@ export const translations = {
     editorNew: '新規',
     save: '保存',
     failedToSave: '保存失敗',
+    storageQuotaExceeded: 'ストレージ容量を超えました。不要なスクリプトや履歴を削除してから再試行してください。',
     promptPlaceholder: '機能を記述...',
     promptUpdatePlaceholder: '変更内容...',
     aiError: 'AIエラー',
@@ -485,7 +499,7 @@ export const translations = {
     aiPreviewReadonly: '生成中 · 読み取り専用プレビュー',
     syncConflictTitle: 'クラウドに同名スクリプトがあります',
     syncConflictDesc: '以下のスクリプトはローカルにも変更があります。続行するとクラウド版で上書きされます。',
-    syncConflictMeta: 'ローカル v{local} → クラウド v{cloud} · +{added} -{removed}',
+    syncConflictMeta: 'ローカル v{{local}} → クラウド v{{cloud}} · +{{added}} -{{removed}}',
     syncConflictOverwrite: 'クラウドで上書き',
     syncConflictSkip: 'ローカルを保持',
     syncConflictCancel: '同期をキャンセル',
@@ -577,14 +591,19 @@ export const translations = {
     gitHubCreatingRepo: 'リポジトリ作成中...',
     gitHubUploadingScripts: 'ローカルスクリプトをアップロード中...',
     gitHubDownloadFailed: 'ダウンロード失敗',
+    gitHubNotLoggedIn: 'GitHub にログインしていません。設定からログインしてください。',
+    gitHubRateLimited: 'GitHub API のレート制限を超えました。しばらくしてから再試行してください。',
+    gitHubNetworkError: 'ネットワークエラーです。接続を確認して再試行してください。',
+    gitHubRequestTimeout: 'GitHub リクエストがタイムアウトしました。再試行してください。',
+    cloudDeleteFailed: 'クラウドからの削除に失敗しました。ローカルスクリプトは保持されています。再試行してください：',
     
     // Cloud
     cloud: 'クラウド',
     
     // Security
     securityDangerousScript: 'このスクリプトは潜在的に危険な操作を含んでいます',
-    securityDangerWarning: 'このスクリプトには危険な操作が含まれています：{descriptions}。信頼できるソースか確認してください。',
-    securityPermissionWarning: 'このスクリプトは次の権限を必要とします：{descriptions}',
+    securityDangerWarning: 'このスクリプトには危険な操作が含まれています：{{descriptions}}。信頼できるソースか確認してください。',
+    securityPermissionWarning: 'このスクリプトは次の権限を必要とします：{{descriptions}}',
     securityEval: 'eval() でコードを動的に実行します',
     securityNewFunction: 'Function コンストラクタでコードを動的に実行します',
     securityCookie: 'Cookie を読み書きします',
@@ -657,6 +676,7 @@ export const translations = {
     editorNew: 'Nuevo',
     save: 'Guardar',
     failedToSave: 'Error al guardar',
+    storageQuotaExceeded: 'Se superó la cuota de almacenamiento. Elimina scripts o historial y vuelve a intentarlo.',
     promptPlaceholder: 'Describe la función...',
     promptUpdatePlaceholder: 'Describe cambios...',
     aiError: 'Error AI',
@@ -688,7 +708,7 @@ export const translations = {
     aiPreviewReadonly: 'Generando · vista previa de solo lectura',
     syncConflictTitle: 'Hay scripts en la nube con el mismo nombre',
     syncConflictDesc: 'Los siguientes scripts también se modificaron localmente; continuar sobrescribirá tu versión local.',
-    syncConflictMeta: 'local v{local} → nube v{cloud} · +{added} -{removed}',
+    syncConflictMeta: 'local v{{local}} → nube v{{cloud}} · +{{added}} -{{removed}}',
     syncConflictOverwrite: 'Sobrescribir con la nube',
     syncConflictSkip: 'Mantener local',
     syncConflictCancel: 'Cancelar sincronización',
@@ -780,14 +800,19 @@ export const translations = {
     gitHubCreatingRepo: 'Creando repositorio...',
     gitHubUploadingScripts: 'Subiendo scripts locales...',
     gitHubDownloadFailed: 'Descarga fallida',
+    gitHubNotLoggedIn: 'No has iniciado sesión en GitHub. Inicia sesión en Configuración.',
+    gitHubRateLimited: 'Se superó el límite de solicitudes de la API de GitHub. Inténtalo más tarde.',
+    gitHubNetworkError: 'Error de red. Comprueba tu conexión e inténtalo de nuevo.',
+    gitHubRequestTimeout: 'La solicitud a GitHub agotó el tiempo de espera. Inténtalo de nuevo.',
+    cloudDeleteFailed: 'Error al eliminar en la nube; el script local se conservó. Reintenta: ',
     
     // Cloud
     cloud: 'Nube',
     
     // Security
     securityDangerousScript: 'Este script contiene operaciones potencialmente peligrosas',
-    securityDangerWarning: 'Este script contiene operaciones potencialmente peligrosas: {descriptions}. Asegúrate de que la fuente sea confiable.',
-    securityPermissionWarning: 'Este script requiere los siguientes permisos: {descriptions}',
+    securityDangerWarning: 'Este script contiene operaciones potencialmente peligrosas: {{descriptions}}. Asegúrate de que la fuente sea confiable.',
+    securityPermissionWarning: 'Este script requiere los siguientes permisos: {{descriptions}}',
     securityEval: 'Usa eval() para ejecutar código dinámicamente',
     securityNewFunction: 'Usa el constructor Function para ejecutar código dinámicamente',
     securityCookie: 'Lee o modifica cookies',
@@ -844,13 +869,8 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   };
 
   const t = (key: keyof Translations, params?: Record<string, string>): string => {
-    let text = translations[language][key] || translations[Language.EN][key] || key;
-    if (params) {
-      Object.entries(params).forEach(([k, v]) => {
-        text = text.replace(`{{${k}}}`, v);
-      });
-    }
-    return text;
+    const text = translations[language][key] || translations[Language.EN][key] || key;
+    return params ? interpolate(text, params) : text;
   };
 
   return (
@@ -858,6 +878,15 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
       {children}
     </LanguageContext.Provider>
   );
+};
+
+export const interpolate = (text: string, params?: Record<string, string>): string => {
+  if (!params) return text;
+  let result = text;
+  for (const [key, value] of Object.entries(params)) {
+    result = result.split(`{{${key}}}`).join(value);
+  }
+  return result;
 };
 
 export const hasTranslationKey = (key: string): boolean =>
@@ -871,6 +900,36 @@ export const translateMessage = (
   t: (key: any, params?: Record<string, string>) => string,
   value: string
 ): string => (value && hasTranslationKey(value) ? t(value) : value);
+
+/** 把 GitHub 服务层的结构化错误映射为可区分的本地化提示。 */
+export const translateGitHubError = (
+  t: (key: any, params?: Record<string, string>) => string,
+  error: unknown
+): string => {
+  if (error instanceof AppError) {
+    if (error.code === ErrorCodes.AUTH_ERROR) return t('gitHubNotLoggedIn');
+    if (error.code === ErrorCodes.RATE_LIMIT_ERROR) return t('gitHubRateLimited');
+    if (error.code === ErrorCodes.NETWORK_ERROR) return t('gitHubNetworkError');
+    if (error.code === ErrorCodes.TIMEOUT_ERROR) return t('gitHubRequestTimeout');
+    return translateMessage(t, error.message);
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return translateGitHubErrorText(t, message);
+};
+
+/** 兼容上传结果里只保留 message 字符串的错误文本。 */
+export const translateGitHubErrorText = (
+  t: (key: any, params?: Record<string, string>) => string,
+  message: string
+): string => {
+  if (/rate limit/i.test(message)) return t('gitHubRateLimited');
+  if (/not authenticated|authentication|bad credentials|invalid or expired token/i.test(message)) {
+    return t('gitHubNotLoggedIn');
+  }
+  if (/timeout|timed out/i.test(message)) return t('gitHubRequestTimeout');
+  if (/network|fetch failed/i.test(message)) return t('gitHubNetworkError');
+  return translateMessage(t, message);
+};
 
 export const useTranslation = () => {
   const context = useContext(LanguageContext);

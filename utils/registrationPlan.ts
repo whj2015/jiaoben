@@ -25,6 +25,11 @@ export interface RegistrationPlan {
   toRegister: string[];
 }
 
+export interface RegistrationOutcome {
+  ok: boolean;
+  failedIds: string[];
+}
+
 function fnv1a(input: string): string {
   let hash = 0x811c9dc5;
   for (let index = 0; index < input.length; index += 1) {
@@ -108,5 +113,18 @@ export function planRegistration(input: RegistrationPlanInput): RegistrationPlan
     mode: 'diff',
     toUnregister: Array.from(new Set([...stale, ...changedExisting])),
     toRegister: changed.map((item) => item.id)
+  };
+}
+
+/** 只有全部应注册脚本都成功时才返回 ok=true，并给出失败 id 列表。 */
+export function buildRegistrationOutcome(
+  desiredIds: string[],
+  failedIds: Iterable<string>
+): RegistrationOutcome {
+  const failedSet = new Set(failedIds);
+  const failed = desiredIds.filter((id) => failedSet.has(id));
+  return {
+    ok: desiredIds.length === 0 || failed.length === 0,
+    failedIds: failed
   };
 }

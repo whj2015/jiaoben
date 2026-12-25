@@ -1,5 +1,5 @@
 import { ScriptMetadata, ScriptResource } from '../types';
-import { normalizeRunAt, parseScriptMetadata } from './metadata';
+import { hasValidMetadata, normalizeRunAt, parseScriptMetadata } from './metadata';
 
 export interface MatchRuleSet {
   match: string[];
@@ -213,27 +213,40 @@ const normalizeList = (source?: string[]): string[] =>
 export const resolveCompatConfig = (script: CompatScriptSource): ScriptCompatConfig => {
   const meta = parseScriptMetadata(script.code || '');
 
+  // 有合法 UserScript 头时严格以头部为准（空数组即空），避免已删除的指令从旧存储字段复活。
+  if (hasValidMetadata(script.code || '')) {
+    return {
+      match: meta.match,
+      include: meta.include,
+      exclude: meta.exclude,
+      excludeMatch: meta.excludeMatch,
+      grant: meta.grant,
+      require: meta.require,
+      resources: meta.resource,
+      connect: meta.connect,
+      noFrames: Boolean(meta.noFrames),
+      runAt: normalizeRunAt(meta.runAt),
+      meta
+    };
+  }
+
+  // 无头遗留脚本才回退到存储字段。
   const storedMatch = normalizeList(script.match);
   const storedInclude = normalizeList(script.include);
 
-  const metaHasInclude = meta.include.length > 0;
-  const match = meta.match.length > 0
-    ? meta.match
-    : (!metaHasInclude && storedMatch.length > 0 ? storedMatch : []);
-  const include = metaHasInclude ? meta.include : storedInclude;
-
+  const match = storedMatch;
+  const include = storedInclude;
   const effectiveMatch = match.length === 0 && include.length === 0
-    ? (storedMatch.length > 0 ? storedMatch : ['*://*/*'])
+    ? ['*://*/*']
     : match;
 
-  const exclude = meta.exclude.length > 0 ? meta.exclude : normalizeList(script.exclude);
-  const excludeMatch = meta.excludeMatch.length > 0 ? meta.excludeMatch : normalizeList(script.excludeMatch);
-
-  const grant = meta.grant.length > 0 ? meta.grant : normalizeList(script.grant);
-  const requireList = meta.require.length > 0 ? meta.require : normalizeList(script.require);
-  const resources = meta.resource.length > 0 ? meta.resource : (script.resource || []);
-  const connect = meta.connect.length > 0 ? meta.connect : normalizeList(script.connect);
-  const noFrames = Boolean(meta.noFrames || script.noFrames);
+  const exclude = normalizeList(script.exclude);
+  const excludeMatch = normalizeList(script.excludeMatch);
+  const grant = normalizeList(script.grant);
+  const requireList = normalizeList(script.require);
+  const resources = script.resource || [];
+  const connect = normalizeList(script.connect);
+  const noFrames = Boolean(script.noFrames);
 
   return {
     match: effectiveMatch,
@@ -245,12 +258,12 @@ export const resolveCompatConfig = (script: CompatScriptSource): ScriptCompatCon
     resources,
     connect,
     noFrames,
-    runAt: meta.runAt ? normalizeRunAt(meta.runAt) : normalizeRunAt(script.runAt),
+    runAt: normalizeRunAt(script.runAt),
     meta
   };
 };
 
-const GM_XHR_GRANTS = ['gm_xmlhttprequest', 'gm.xmlhttprequest'];
+const GM_XHR_GRANTS = ['gm_xmlhttprequest', 'gm.xmlhttprequest', 'gm_download', 'gm.download'];
 
 export const grantsGMXmlHttpRequest = (grant: string[]): boolean =>
   grant.some((item) => GM_XHR_GRANTS.includes(item.trim().toLowerCase()));

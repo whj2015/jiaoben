@@ -1,7 +1,7 @@
 import { GitHubRepo, GitHubContent, GitHubFileCommit, UserScript } from '../types';
 import { getGitHubSession } from './githubAuth';
 import { getScripts } from './scriptService';
-import { createGitHubError, createRateLimitError, createAuthError } from '../utils/errors';
+import { createGitHubError, createRateLimitError, createAuthError, createNetworkError, createTimeoutError } from '../utils/errors';
 import { APP_CONFIG } from '../config/appConfig';
 
 const GITHUB_API_BASE = APP_CONFIG.GITHUB.API_BASE;
@@ -10,9 +10,24 @@ const USER_AGENT = APP_CONFIG.GITHUB.USER_AGENT;
 const DEFAULT_REPO_NAME = APP_CONFIG.GITHUB.DEFAULT_REPO_NAME;
 const DEFAULT_REPO_DESCRIPTION = APP_CONFIG.GITHUB.DEFAULT_REPO_DESCRIPTION;
 
-/** 脚本名 → 仓库文件名，上传/删除/存在性检查共用同一套清洗规则 */
+export const GITHUB_REQUEST_TIMEOUT_MS = 15000;
+
+const shortHash = (value: string): string => {
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < value.length; index += 1) {
+    hash ^= value.charCodeAt(index);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+};
+
+/** 脚本名 → 仓库文件名，上传/删除/存在性检查共用同一套清洗规则；发生清洗时追加短哈希防撞。 */
 export function toScriptFileName(name: string): string {
-  return `${name.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
+  const raw = name || '';
+  const sanitized = raw.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_');
+  const base = sanitized || 'script';
+  const needsHash = sanitized !== raw || !sanitized;
+  return `${base}${needsHash ? `-${shortHash(raw)}` : ''}.user.js`;
 }
 
 let configuredRepoName: string = DEFAULT_REPO_NAME;
@@ -61,7 +76,7 @@ export function fromBase64(encoded: string): string {
 async function getAccessToken(): Promise<string> {
   const session = await getGitHubSession();
   if (!session || !session.accessToken) {
-    throw new Error('Not authenticated with GitHub');
+    throw createAuthError('Not authenticated with GitHub');
   }
   return session.accessToken;
 }
@@ -69,9 +84,28 @@ async function getAccessToken(): Promise<string> {
 async function getOwner(): Promise<string> {
   const session = await getGitHubSession();
   if (!session || !session.user) {
-    throw new Error('Not authenticated with GitHub');
+    throw createAuthError('Not authenticated with GitHub');
   }
   return session.user.login;
+}
+
+/** 统一 GitHub 请求入口：超时/网络失败转为结构化错误。 */
+async function fetchGitHub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), GITHUB_REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(input, { ...init, signal: controller.signal });
+  } catch (error) {
+    if (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError')) {
+      throw createTimeoutError('GitHub request timeout');
+    }
+    if (error instanceof Error && error.name === 'AppError') {
+      throw error;
+    }
+    throw createNetworkError(error instanceof Error ? error.message : 'GitHub network error');
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 interface GitHubApiError {
@@ -100,55 +134,43 @@ async function handleApiError(response: Response, operation: string): Promise<ne
     // Ignore JSON parse errors
   }
 
-  if (response.status === 404) {
-    return null as never;
+  if (response.status === 401) {
+    throw createAuthError('GitHub authentication expired. Please log in again.');
   }
-  
+
   if (response.status === 403) {
     const rateLimitRemaining = response.headers.get('X-RateLimit-Remaining');
-    if (rateLimitRemaining === '0') {
+    if (rateLimitRemaining === '0' || /rate limit/i.test(errorMessage)) {
       const resetTime = response.headers.get('X-RateLimit-Reset');
       const resetDate = resetTime ? new Date(parseInt(resetTime) * 1000) : null;
       throw createRateLimitError(`GitHub API rate limit exceeded. Resets at ${resetDate?.toLocaleString() || 'unknown'}`, resetTime ? parseInt(resetTime) * 1000 : undefined);
     }
     throw createGitHubError(`Permission denied: ${errorMessage}`, response.status);
   }
-  
-  if (response.status === 401) {
-    throw createAuthError('GitHub authentication expired. Please log in again.');
-  }
 
   throw createGitHubError(errorMessage, response.status);
 }
 
 export async function checkRepoExists(owner?: string, repo?: string): Promise<GitHubRepo | null> {
-  try {
-    const accessToken = await getAccessToken();
-    const repoOwner = owner || await getOwner();
-    const repoName = repo || getScriptRepoName();
+  const accessToken = await getAccessToken();
+  const repoOwner = owner || await getOwner();
+  const repoName = repo || getScriptRepoName();
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}`, {
-      method: 'GET',
-      headers: createHeaders(accessToken)
-    });
+  const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${repoOwner}/${repoName}`, {
+    method: 'GET',
+    headers: createHeaders(accessToken)
+  });
 
-    if (response.status === 404) {
-      return null;
-    }
-
-    if (!response.ok) {
-      return await handleApiError(response, 'Check repository existence');
-    }
-
-    const repoData: GitHubRepo = await response.json();
-    return repoData;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Not authenticated')) {
-      throw error;
-    }
-    console.error('[GitHubRepo] Failed to check repo existence:', error);
+  if (response.status === 404) {
     return null;
   }
+
+  if (!response.ok) {
+    return await handleApiError(response, 'Check repository existence');
+  }
+
+  const repoData: GitHubRepo = await response.json();
+  return repoData;
 }
 
 export async function createScriptRepo(name?: string, description?: string): Promise<GitHubRepo> {
@@ -157,7 +179,7 @@ export async function createScriptRepo(name?: string, description?: string): Pro
     const repoName = name || getScriptRepoName();
     const repoDescription = description || DEFAULT_REPO_DESCRIPTION;
 
-    const response = await fetch(`${GITHUB_API_BASE}/user/repos`, {
+    const response = await fetchGitHub(`${GITHUB_API_BASE}/user/repos`, {
       method: 'POST',
       headers: createHeaders(accessToken),
       body: JSON.stringify({
@@ -170,10 +192,12 @@ export async function createScriptRepo(name?: string, description?: string): Pro
 
     if (!response.ok) {
       if (response.status === 422) {
-        const errorData = await response.json() as GitHubApiError;
+        // 422 只读取一次 body，避免 handleApiError 再次消费导致错误信息丢失
+        const errorData = await response.json().catch(() => ({})) as GitHubApiError;
         if (errorData.message?.includes('already exists')) {
-          throw new Error(`Repository '${repoName}' already exists`);
+          throw createGitHubError(`Repository '${repoName}' already exists`, 422);
         }
+        throw createGitHubError(errorData.message || `Create repository failed with status 422`, 422);
       }
       return await handleApiError(response, 'Create repository');
     }
@@ -194,38 +218,30 @@ export async function getRepoContents(
   repo?: string,
   ref?: string
 ): Promise<GitHubContent[] | GitHubContent> {
-  try {
-    const accessToken = await getAccessToken();
-    const repoOwner = owner || await getOwner();
-    const repoName = repo || getScriptRepoName();
+  const accessToken = await getAccessToken();
+  const repoOwner = owner || await getOwner();
+  const repoName = repo || getScriptRepoName();
 
-    let url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`;
-    if (ref) {
-      url += `?ref=${encodeURIComponent(ref)}`;
-    }
+  let url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`;
+  if (ref) {
+    url += `?ref=${encodeURIComponent(ref)}`;
+  }
 
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: createHeaders(accessToken)
-    });
+  const response = await fetchGitHub(url, {
+    method: 'GET',
+    headers: createHeaders(accessToken)
+  });
 
-    if (response.status === 404) {
-      return [];
-    }
-
-    if (!response.ok) {
-      return await handleApiError(response, 'Get repository contents');
-    }
-
-    const data = await response.json();
-    return data;
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Not authenticated')) {
-      throw error;
-    }
-    console.error('[GitHubRepo] Failed to get repo contents:', error);
+  if (response.status === 404) {
     return [];
   }
+
+  if (!response.ok) {
+    return await handleApiError(response, 'Get repository contents');
+  }
+
+  const data = await response.json();
+  return data;
 }
 
 export async function getFileContent(
@@ -234,43 +250,35 @@ export async function getFileContent(
   repo?: string,
   ref?: string
 ): Promise<string | null> {
-  try {
-    const accessToken = await getAccessToken();
-    const repoOwner = owner || await getOwner();
-    const repoName = repo || getScriptRepoName();
+  const accessToken = await getAccessToken();
+  const repoOwner = owner || await getOwner();
+  const repoName = repo || getScriptRepoName();
 
-    let url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`;
-    if (ref) {
-      url += `?ref=${encodeURIComponent(ref)}`;
-    }
+  let url = `${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`;
+  if (ref) {
+    url += `?ref=${encodeURIComponent(ref)}`;
+  }
 
-    const response = await fetch(url, {
-      method: 'GET',
-      headers: createHeaders(accessToken)
-    });
+  const response = await fetchGitHub(url, {
+    method: 'GET',
+    headers: createHeaders(accessToken)
+  });
 
-    if (response.status === 404) {
-      return null;
-    }
-
-    if (!response.ok) {
-      return await handleApiError(response, 'Get file content');
-    }
-
-    const data: GitHubContent = await response.json();
-    
-    if (data.type !== 'file' || !data.content) {
-      return null;
-    }
-
-    return fromBase64(data.content.replace(/\n/g, ''));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('Not authenticated')) {
-      throw error;
-    }
-    console.error('[GitHubRepo] Failed to get file content:', error);
+  if (response.status === 404) {
     return null;
   }
+
+  if (!response.ok) {
+    return await handleApiError(response, 'Get file content');
+  }
+
+  const data: GitHubContent = await response.json();
+  
+  if (data.type !== 'file' || !data.content) {
+    return null;
+  }
+
+  return fromBase64(data.content.replace(/\n/g, ''));
 }
 
 export async function uploadFile(
@@ -295,7 +303,7 @@ export async function uploadFile(
       body.sha = sha;
     }
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+    const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'PUT',
       headers: createHeaders(accessToken),
       body: JSON.stringify(body)
@@ -303,7 +311,7 @@ export async function uploadFile(
 
     if (!response.ok) {
       if (response.status === 409) {
-        throw new Error('File conflict - please retry');
+        throw createGitHubError('File conflict - please retry', 409);
       }
       return await handleApiError(response, sha ? 'Update file' : 'Upload file');
     }
@@ -344,20 +352,14 @@ export async function uploadAllScripts(
       const path = fileName;
 
       const getExistingFileSha = async (): Promise<string | null> => {
-        try {
-          const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
-            method: 'GET',
-            headers: createHeaders(accessToken)
-          });
-          
-          if (response.ok) {
-            const existingFile = await response.json() as GitHubContent;
-            return existingFile?.sha || null;
-          }
-          return null;
-        } catch {
-          return null;
-        }
+        const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+          method: 'GET',
+          headers: createHeaders(accessToken)
+        });
+        if (response.status === 404) return null;
+        if (!response.ok) return await handleApiError(response, 'Get existing file');
+        const existingFile = await response.json() as GitHubContent;
+        return existingFile?.sha || null;
       };
 
       const uploadWithSha = async (sha: string | null): Promise<{ success: boolean; error?: string; needRetry?: boolean }> => {
@@ -374,7 +376,7 @@ export async function uploadAllScripts(
           body.sha = sha;
         }
 
-        const uploadResponse = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+        const uploadResponse = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
           method: 'PUT',
           headers: createHeaders(accessToken),
           body: JSON.stringify(body)
@@ -455,7 +457,7 @@ export async function deleteFile(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+    const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'DELETE',
       headers: createHeaders(accessToken),
       body: JSON.stringify({
@@ -480,15 +482,8 @@ export async function getFileSha(
   owner?: string,
   repo?: string
 ): Promise<string | null> {
-  try {
-    const contents = await getRepoContents(path, owner, repo) as GitHubContent;
-    if (contents && contents.sha) {
-      return contents.sha;
-    }
-    return null;
-  } catch {
-    return null;
-  }
+  const contents = await getRepoContents(path, owner, repo) as GitHubContent;
+  return contents && contents.sha ? contents.sha : null;
 }
 
 export async function ensureRepoExists(): Promise<GitHubRepo> {
@@ -515,20 +510,14 @@ export async function uploadSingleScript(
     const path = fileName;
 
     const getExistingFileSha = async (): Promise<string | null> => {
-      try {
-        const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
-          method: 'GET',
-          headers: createHeaders(accessToken)
-        });
-        
-        if (response.ok) {
-          const existingFile = await response.json() as GitHubContent;
-          return existingFile?.sha || null;
-        }
-        return null;
-      } catch {
-        return null;
-      }
+      const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+        method: 'GET',
+        headers: createHeaders(accessToken)
+      });
+      if (response.status === 404) return null;
+      if (!response.ok) return await handleApiError(response, 'Get existing file');
+      const existingFile = await response.json() as GitHubContent;
+      return existingFile?.sha || null;
     };
 
     let existingSha = await getExistingFileSha();
@@ -547,7 +536,7 @@ export async function uploadSingleScript(
         body.sha = sha;
       }
 
-      const uploadResponse = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+      const uploadResponse = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
         method: 'PUT',
         headers: createHeaders(accessToken),
         body: JSON.stringify(body)
@@ -590,33 +579,28 @@ export async function checkScriptExistsInRepo(
   owner?: string,
   repo?: string
 ): Promise<{ exists: boolean; sha?: string }> {
-  try {
-    const accessToken = await getAccessToken();
-    const repoOwner = owner || await getOwner();
-    const repoName = repo || getScriptRepoName();
+  const accessToken = await getAccessToken();
+  const repoOwner = owner || await getOwner();
+  const repoName = repo || getScriptRepoName();
 
-    const fileName = toScriptFileName(scriptName);
-    const path = fileName;
+  const fileName = toScriptFileName(scriptName);
+  const path = fileName;
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
-      method: 'GET',
-      headers: createHeaders(accessToken)
-    });
+  const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+    method: 'GET',
+    headers: createHeaders(accessToken)
+  });
 
-    if (response.status === 404) {
-      return { exists: false };
-    }
-
-    if (!response.ok) {
-      return { exists: false };
-    }
-
-    const file = await response.json() as GitHubContent;
-    return { exists: true, sha: file.sha };
-  } catch (error) {
-    console.error('[GitHubRepo] Failed to check script existence:', error);
+  if (response.status === 404) {
     return { exists: false };
   }
+
+  if (!response.ok) {
+    return await handleApiError(response, 'Check script existence');
+  }
+
+  const file = await response.json() as GitHubContent;
+  return { exists: true, sha: file.sha };
 }
 
 export async function deleteScriptFromRepo(
@@ -633,11 +617,14 @@ export async function deleteScriptFromRepo(
     const path = fileName;
 
     const checkResult = await checkScriptExistsInRepo(scriptName, owner, repo);
-    if (!checkResult.exists || !checkResult.sha) {
+    if (!checkResult.exists) {
       return { success: true };
     }
+    if (!checkResult.sha) {
+      return { success: false, error: 'Unable to determine existing file sha' };
+    }
 
-    const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
+    const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
       method: 'DELETE',
       headers: createHeaders(accessToken),
       body: JSON.stringify({
@@ -647,14 +634,7 @@ export async function deleteScriptFromRepo(
     });
 
     if (!response.ok) {
-      let errorMsg = `HTTP ${response.status}`;
-      try {
-        const errorData = await response.json();
-        errorMsg = errorData.message || errorMsg;
-      } catch {
-        // Ignore
-      }
-      return { success: false, error: errorMsg };
+      await handleApiError(response, 'Delete script');
     }
 
     return { success: true };

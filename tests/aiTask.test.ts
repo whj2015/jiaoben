@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   appendTaskChunk,
   createGenerationTask,
+  isTaskGenerating,
   markTaskCancelled,
   markTaskCompleted,
   markTaskFailed,
@@ -107,5 +108,35 @@ describe('AI generation task state machine', () => {
       scriptName: 'Demo',
       generatedCode: 'abc'
     });
+  });
+});
+
+
+describe('AI generation task state guards', () => {
+  it('ignores chunks and transitions after cancellation', () => {
+    const task = createTask();
+    expect(isTaskGenerating(task)).toBe(true);
+    markTaskCancelled(task);
+
+    appendTaskChunk(task, 'late chunk');
+    markTaskCompleted(task);
+    markTaskFailed(task, new Error('late error'));
+
+    expect(task.status).toBe('error');
+    expect(task.error).toBe('USER_CANCELLED');
+    expect(task.generatedCode).toBe('');
+  });
+
+  it('does not overwrite a completed task from stale callbacks', () => {
+    const task = createTask();
+    appendTaskChunk(task, 'done');
+    markTaskCompleted(task);
+
+    markTaskFailed(task, new Error('stale failure'));
+    appendTaskChunk(task, 'more');
+
+    expect(task.status).toBe('completed');
+    expect(task.error).toBeUndefined();
+    expect(task.generatedCode).toBe('done');
   });
 });

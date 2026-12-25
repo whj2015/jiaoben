@@ -14,7 +14,7 @@ import {
 import { GmRequestGuard, GmTokenRecord, generateGmToken, isValidGmNonce, isValidGmToken } from './utils/gmAuth';
 import { decideFallbackInjection, InjectionPhase } from './utils/injectionPolicy';
 import { planFallbackInjection } from './utils/injectionPlan';
-import { computeScriptRegistrationSignature, planRegistration } from './utils/registrationPlan';
+import { buildRegistrationOutcome, computeScriptRegistrationSignature, planRegistration } from './utils/registrationPlan';
 import { createSerialQueue } from './utils/serialQueue';
 import { loadRuntimeAssets } from './services/gmAssets';
 import { resolveProviderCredentials } from './services/ai/credentials';
@@ -22,6 +22,7 @@ import { runScriptGeneration } from './services/ai/generation';
 import {
   appendTaskChunk,
   createGenerationTask,
+  isTaskGenerating,
   markTaskCancelled,
   markTaskCompleted,
   markTaskFailed,
@@ -48,8 +49,17 @@ const GM_TOKEN_SAVE_THROTTLE_MS = 500;
 const TAB_TOKEN_TTL_MS = 10 * 60 * 1000;
 
 let currentTask: AIGenerationTask | null = null;
+let currentGenerationId = 0;
 let abortController: AbortController | null = null;
 let saveTaskTimer: ReturnType<typeof setTimeout> | null = null;
+
+function isActiveGeneration(task: AIGenerationTask, generationId: number): boolean {
+  return (
+    currentGenerationId === generationId &&
+    currentTask === task &&
+    isTaskGenerating(task)
+  );
+}
 
 interface ScriptInfo {
   id: string;
@@ -350,24 +360,25 @@ async function clearGenerationTask(): Promise<void> {
   }
 }
 
-async function executeAIGeneration(task: AIGenerationTask): Promise<void> {
+async function executeAIGeneration(
+  task: AIGenerationTask,
+  generationId: number,
+  signal: AbortSignal
+): Promise<void> {
   const credentials = await resolveProviderCredentials();
-
-  if (!abortController) {
-    abortController = new AbortController();
-  }
+  if (!isActiveGeneration(task, generationId)) return;
 
   await runScriptGeneration({
     requirement: task.requirement,
     currentCode: task.currentCode,
     contextUrl: task.contextUrl,
     credentials,
-    signal: abortController.signal,
+    signal,
     onChunk: (text: string) => {
-      if (currentTask) {
-        appendTaskChunk(currentTask, text);
-        scheduleSaveGenerationTask(currentTask);
-      }
+      // 旧任务回调不得影响取消后启动的新任务
+      if (!isActiveGeneration(task, generationId)) return;
+      appendTaskChunk(task, text);
+      scheduleSaveGenerationTask(task);
     }
   });
 }
@@ -379,48 +390,54 @@ async function startAIGeneration(
   currentCode?: string,
   contextUrl?: string
 ): Promise<AIGenerationStatus> {
-  if (currentTask && currentTask.status === 'generating') {
+  if (currentTask && isTaskGenerating(currentTask)) {
     return toGenerationStatus(currentTask);
   }
 
-  abortController = new AbortController();
+  const generationId = ++currentGenerationId;
+  const controller = new AbortController();
+  abortController = controller;
 
-  currentTask = createGenerationTask({
+  const task = createGenerationTask({
     scriptId,
     scriptName,
     requirement,
     currentCode,
     contextUrl
   });
+  currentTask = task;
 
-  await saveGenerationTask(currentTask);
+  await saveGenerationTask(task);
 
-  executeAIGeneration(currentTask)
+  executeAIGeneration(task, generationId, controller.signal)
     .then(async () => {
-      if (currentTask) {
-        markTaskCompleted(currentTask);
-        await saveGenerationTask(currentTask);
-      }
+      if (!isActiveGeneration(task, generationId)) return;
+      markTaskCompleted(task);
+      await saveGenerationTask(task);
     })
     .catch(async (error) => {
-      if (currentTask) {
-        markTaskFailed(currentTask, error);
-        await saveGenerationTask(currentTask);
-      }
+      if (!isActiveGeneration(task, generationId)) return;
+      if (error instanceof Error && error.name === 'AbortError') return;
+      markTaskFailed(task, error);
+      await saveGenerationTask(task);
     });
 
-  return toGenerationStatus(currentTask);
+  return toGenerationStatus(task);
 }
 
 function cancelAIGeneration(): AIGenerationStatus {
+  // 使所有旧回调立即失效
+  currentGenerationId += 1;
+
   if (abortController) {
     abortController.abort();
     abortController = null;
   }
 
-  if (currentTask) {
-    markTaskCancelled(currentTask);
-    saveGenerationTask(currentTask);
+  const task = currentTask;
+  if (task && isTaskGenerating(task)) {
+    markTaskCancelled(task);
+    void saveGenerationTask(task);
   }
 
   return toGenerationStatus(currentTask);
@@ -443,6 +460,7 @@ async function completeAIGeneration(): Promise<AIGenerationStatus> {
 
   if (currentTask && (currentTask.status === 'completed' || currentTask.status === 'error')) {
     const finalStatus = toGenerationStatus(currentTask);
+    currentGenerationId += 1;
     currentTask = null;
     await clearGenerationTask();
     return finalStatus;
@@ -545,13 +563,13 @@ async function buildUserScriptRegistration(script: ScriptInfo): Promise<UserScri
 /**
  * 注册入口：所有调用都经过串行队列，避免并发 unregister 把刚注册的批次删掉。
  */
-function syncUserScriptsApi(force: boolean = false): Promise<boolean> {
+function syncUserScriptsApi(force: boolean = false): Promise<{ ok: boolean; failedIds: string[] }> {
   return registrationQueue(() => syncUserScriptsApiOnce(force));
 }
 
-async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
+async function syncUserScriptsApiOnce(force: boolean): Promise<{ ok: boolean; failedIds: string[] }> {
   const userScriptsApi = getUserScriptsApi();
-  if (!userScriptsApi) return false;
+  if (!userScriptsApi) return { ok: false, failedIds: [] };
 
   try {
     const scripts = (await getStoredScripts()).filter((script) => script.enabled);
@@ -573,7 +591,7 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
       force
     });
 
-    if (plan.mode === 'skip') return true;
+    if (plan.mode === 'skip') return { ok: true, failedIds: [] };
 
     if (plan.toUnregister.length > 0) {
       await userScriptsApi.unregister({ ids: plan.toUnregister });
@@ -585,7 +603,7 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
     }
 
     const desiredById = new Map(desired.map((item) => [item.id, item]));
-    let registered = 0;
+    const failedIds = new Set<string>();
 
     // 先尝试批量注册；失败时逐个重试，避免一个脚本拖垮整批
     const pending: UserScriptRegistration[] = [];
@@ -596,6 +614,7 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
       const registration = await buildUserScriptRegistration(target.script);
       if (!registration) {
         delete nextSignatures[id];
+        failedIds.add(id);
         continue;
       }
       pending.push(registration);
@@ -605,7 +624,6 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
     if (pending.length > 0) {
       try {
         await userScriptsApi.register(pending);
-        registered = pending.length;
         pendingIds.forEach((id) => {
           nextSignatures[id] = desiredById.get(id)?.signature || '';
         });
@@ -617,9 +635,9 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
           try {
             await userScriptsApi.register([registration]);
             nextSignatures[id] = desiredById.get(id)?.signature || '';
-            registered += 1;
           } catch (error) {
             delete nextSignatures[id];
+            failedIds.add(id);
             console.warn(`[EdgeGenius] Failed to register user script ${registration.id}:`, error);
           }
         }
@@ -633,12 +651,11 @@ async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
     }
     await saveRegistrationSignatures(nextSignatures);
 
-    // 全部注册失败时返回 false，让调用方回退到 executeScript 注入
-    const alreadyRegistered = desired.length - plan.toRegister.length;
-    return desired.length === 0 || registered + alreadyRegistered > 0;
+    // 只有全部应注册脚本都成功才视为原生可用；失败 id 交给调用方按脚本粒度回退
+    return buildRegistrationOutcome(desired.map((item) => item.id), failedIds);
   } catch (e) {
     console.warn('[EdgeGenius] chrome.userScripts unavailable, falling back to executeScript:', e);
-    return false;
+    return { ok: false, failedIds: [] };
   }
 }
 
@@ -656,7 +673,11 @@ async function checkAndInjectScripts(tabId: number, url: string, phase: Injectio
     await updateBadge(tabId);
 
     // Prefer native chrome.userScripts (bypasses strict CSP, supports exact runAt)
-    const userScriptsActive = await syncUserScriptsApi();
+    const syncOutcome = await syncUserScriptsApi();
+    const userScriptsActive = syncOutcome.ok;
+    if (syncOutcome.failedIds.length > 0) {
+      console.warn('[EdgeGenius] Some user scripts failed to register; falling back for failed scripts:', syncOutcome.failedIds);
+    }
     const decision = decideFallbackInjection(userScriptsActive, phase);
     if (!decision.useFallback) {
       if (decision.reason === 'native-active-spa') {
@@ -679,10 +700,14 @@ async function checkAndInjectScripts(tabId: number, url: string, phase: Injectio
     }
 
     // 同一文档内按脚本 id 去重（不再用 scriptId@url，避免 SPA 换 URL 后重复注入）
-    const candidates = matchedScripts.map((script) => ({
+    const allCandidates = matchedScripts.map((script) => ({
       script,
       config: resolveCompatConfig(script)
     }));
+    const failedRegistrationIds = new Set(syncOutcome.failedIds);
+    const candidates = failedRegistrationIds.size > 0
+      ? allCandidates.filter((item) => failedRegistrationIds.has(toRegistrationId(item.script.id)))
+      : allCandidates;
     const injectionPlan = planFallbackInjection(
       candidates.map((item) => ({ id: item.script.id, runAt: item.config.runAt })),
       phase,

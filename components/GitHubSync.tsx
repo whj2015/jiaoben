@@ -1,7 +1,7 @@
 import React from 'react';
 import { SyncProgress, SyncResult } from '../types';
 import { Loader2, CheckCircle, XCircle, AlertCircle, RefreshCw, Github, Upload, Download, FileCode } from 'lucide-react';
-import { useTranslation } from '../utils/i18n';
+import { translateGitHubErrorText, useTranslation } from '../utils/i18n';
 
 interface GitHubSyncProps {
   progress: SyncProgress;
@@ -117,7 +117,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
             <ul className="space-y-1 max-h-32 overflow-y-auto">
               {result.errors.map((error, index) => (
                 <li key={index} className="text-xs text-rose-600 pl-6 relative before:content-['•'] before:absolute before:left-4 before:text-rose-400">
-                  {error}
+                  {translateGitHubErrorText(t, error)}
                 </li>
               ))}
             </ul>

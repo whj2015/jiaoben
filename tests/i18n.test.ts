@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import path from 'path';
-import { translations } from '../utils/i18n';
+import { interpolate, translateGitHubError, translations } from '../utils/i18n';
+import { AppError, ErrorCodes } from '../utils/errors';
 import { Language } from '../types';
 
 const LANGUAGES = [Language.EN, Language.ZH_CN, Language.JA, Language.ES];
@@ -89,6 +90,34 @@ describe('i18n translations', () => {
           .toEqual(collectPlaceholders(base[key]));
       }
     }
+  });
+
+  it('所有占位符统一使用 {{}}，带全参替换后不残留花括号', () => {
+    for (const language of LANGUAGES) {
+      const dictionary = translations[language] as Record<string, string>;
+      for (const key of BASE_KEYS) {
+        const value = String(dictionary[key] ?? '');
+        expect(value, `${language} / ${key} uses legacy placeholder`)
+          .not.toMatch(/(?<!\{)\{\s*[a-zA-Z0-9_]+\s*\}(?!\})/);
+        const placeholders = collectPlaceholders(value);
+        if (placeholders.length === 0) continue;
+        const params = Object.fromEntries(placeholders.map((name) => [name, 'X']));
+        const rendered = interpolate(value, params);
+        expect(rendered, `${language} / ${key} has residual braces`).not.toMatch(/[{}]/);
+      }
+    }
+  });
+
+  it('interpolate 会替换同一 key 的所有出现位置', () => {
+    expect(interpolate('{{a}} and {{a}} / {{b}}', { a: 'X', b: 'Y' })).toBe('X and X / Y');
+  });
+
+  it('translateGitHubError 区分未登录、限流、网络与超时', () => {
+    const t = (key: string) => key;
+    expect(translateGitHubError(t, new AppError('x', ErrorCodes.AUTH_ERROR))).toBe('gitHubNotLoggedIn');
+    expect(translateGitHubError(t, new AppError('x', ErrorCodes.RATE_LIMIT_ERROR))).toBe('gitHubRateLimited');
+    expect(translateGitHubError(t, new AppError('x', ErrorCodes.NETWORK_ERROR))).toBe('gitHubNetworkError');
+    expect(translateGitHubError(t, new AppError('x', ErrorCodes.TIMEOUT_ERROR))).toBe('gitHubRequestTimeout');
   });
 
   it('业务代码里通过 t() 引用的 key 必须全部存在', () => {

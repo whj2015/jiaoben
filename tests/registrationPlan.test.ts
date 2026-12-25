@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+  buildRegistrationOutcome,
   computeScriptRegistrationSignature,
   planRegistration
 } from '../utils/registrationPlan';
@@ -122,5 +123,30 @@ describe('computeScriptRegistrationSignature', () => {
 
     expect(codeChanged).not.toBe(original);
     expect(matchChanged).not.toBe(original);
+  });
+});
+
+
+describe('registration outcome', () => {
+  it('returns ok only when every desired script registered', () => {
+    expect(buildRegistrationOutcome(['eg_a', 'eg_b'], [])).toEqual({
+      ok: true,
+      failedIds: []
+    });
+    expect(buildRegistrationOutcome([], ['eg_x'])).toEqual({
+      ok: true,
+      failedIds: []
+    });
+  });
+
+  it('reports failed ids and returns ok=false on partial or full failure', () => {
+    expect(buildRegistrationOutcome(['eg_a', 'eg_b'], ['eg_b'])).toEqual({
+      ok: false,
+      failedIds: ['eg_b']
+    });
+    expect(buildRegistrationOutcome(['eg_a'], ['eg_a', 'eg_other'])).toEqual({
+      ok: false,
+      failedIds: ['eg_a']
+    });
   });
 });

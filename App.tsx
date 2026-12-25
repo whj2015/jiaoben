@@ -26,11 +26,13 @@ import {
   checkRepoExists, createScriptRepo, getRepoContents, getFileContent, uploadAllScripts,
   ensureRepoExists, uploadSingleScript
 } from './services/githubRepo';
-import { LanguageProvider, translateMessage, useTranslation } from './utils/i18n';
+import { LanguageProvider, translateGitHubError, translateMessage, useTranslation } from './utils/i18n';
 import { parseScriptMetadata } from './utils/metadata';
 import { findSyncConflicts, getConflictNames, SyncConflict } from './utils/syncConflict';
 import { formatAIProgress } from './utils/aiProgress';
 import { AIGenerationProvider, useAIGeneration } from './hooks/useAIGeneration';
+import { addCloudScriptName, clearCloudCache, refreshCloudCache, setCloudCacheFromFileNames } from './utils/cloudCache';
+import { AppError, ErrorCodes } from './utils/errors';
 
 /** 检测当前运行环境是否可用原生用户脚本 API（权限未开或浏览器不支持时为 false） */
 const hasUserScriptsApi = (): boolean => {
@@ -199,7 +201,11 @@ const SettingsView: React.FC<SettingsViewProps> = ({
       await loginWithToken(gitHubToken.trim());
       onGitHubLoginSuccess();
     } catch (err) {
-      setLoginError(err instanceof Error ? err.message : t('gitHubTokenInvalid'));
+      if (err instanceof AppError && err.code === ErrorCodes.AUTH_ERROR) {
+        setLoginError(t('gitHubTokenInvalid'));
+      } else {
+        setLoginError(translateGitHubError(t, err));
+      }
     } finally {
       setIsValidating(false);
     }
@@ -608,6 +614,8 @@ const MainApp: React.FC = () => {
         const result = await uploadSingleScript({ name: script.name, code: script.code });
         if (!result.success) {
           console.warn('[EdgeGenius] Failed to auto sync script:', result.error);
+        } else {
+          await addCloudScriptName(script.name);
         }
         return;
       }
@@ -615,6 +623,7 @@ const MainApp: React.FC = () => {
       if (result.errors.length > 0) {
         console.warn('[EdgeGenius] Some scripts failed to auto sync:', result.errors);
       }
+      await refreshCloudCache().catch(() => {});
     });
     return () => registerAutoSyncHandler(null);
   }, []);
@@ -625,6 +634,10 @@ const MainApp: React.FC = () => {
         const session = await getGitHubSession();
         if (session && session.user) {
           setGitHubUser(session.user);
+          // 登录态恢复后拉取一次目录树，刷新列表云徽标缓存
+          void refreshCloudCache().catch((error) => {
+            console.warn('[EdgeGenius] Failed to refresh cloud cache:', error);
+          });
         }
       } catch (error) {
         console.error('Failed to check GitHub session:', error);
@@ -688,6 +701,9 @@ const MainApp: React.FC = () => {
         const session = await getGitHubSession();
         if (session && session.user) {
           setGitHubUser(session.user);
+          await refreshCloudCache().catch((error) => {
+            console.warn('[EdgeGenius] Failed to refresh cloud cache after login:', error);
+          });
         }
       } catch (error) {
         console.error('Failed to get GitHub session after login:', error);
@@ -699,6 +715,7 @@ const MainApp: React.FC = () => {
   const handleGitHubLogout = useCallback(async () => {
     try {
       await logoutGitHub();
+      await clearCloudCache();
       setGitHubUser(null);
       setSyncProgress(null);
       setSyncResult(null);
@@ -743,8 +760,7 @@ const MainApp: React.FC = () => {
           imported += 1;
         } catch (err) {
           skipped += 1;
-          const errorMsg = err instanceof Error ? err.message : String(err);
-          errors.push(`${file.name}: ${translateMessage(t, errorMsg)}`);
+          errors.push(`${file.name}: ${translateGitHubError(t, err)}`);
         }
       }
 
@@ -759,6 +775,7 @@ const MainApp: React.FC = () => {
       const uploadResult = await uploadAllScripts();
       uploaded = uploadResult.uploaded;
       errors.push(...uploadResult.errors);
+      await refreshCloudCache().catch(() => {});
 
       setSyncProgress({ phase: 'completed', current: 1, total: 1 });
       setSyncResult({
@@ -770,7 +787,7 @@ const MainApp: React.FC = () => {
         repoCreated: repoCreatedRef.current
       });
     } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorMsg = translateGitHubError(t, error);
       setSyncConflicts(null);
       setSyncProgress({ phase: 'error', current: 0, total: 0, message: errorMsg });
       setSyncResult({
@@ -834,11 +851,13 @@ const MainApp: React.FC = () => {
               cloudErrorsRef.current.push(`${file.name}: ${t('gitHubDownloadFailed')}`);
             }
           } catch (err) {
-            const errorMsg = err instanceof Error ? err.message : String(err);
-            cloudErrorsRef.current.push(`${file.name}: ${errorMsg}`);
+            cloudErrorsRef.current.push(`${file.name}: ${translateGitHubError(t, err)}`);
           }
         }
       }
+
+      // 下载阶段已拿到完整目录，同步更新云徽标缓存
+      await setCloudCacheFromFileNames(cloudFilesRef.current.map((file) => file.name));
 
       // 云端按 @name 会覆盖本地脚本时，先给冲突预览，不静默覆盖
       const localScripts = await getScripts();
@@ -851,7 +870,7 @@ const MainApp: React.FC = () => {
 
       await applySync(true, []);
     } catch (error) {
-      const errorMsg = error instanceof Error ? error.message : String(error);
+      const errorMsg = translateGitHubError(t, error);
       setSyncProgress({ phase: 'error', current: 0, total: 0, message: errorMsg });
       setSyncResult({
         success: false,

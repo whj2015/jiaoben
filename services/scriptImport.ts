@@ -53,39 +53,52 @@ export const importScriptToLocal = async (
   }
 
   const metadata = parseScriptMetadata(code);
+  const hasHeader = hasValidMetadata(code);
 
   const scripts = await (await import('./scriptService')).getScripts();
   
   const existingScript = scripts.find(s => s.name === metadata.name);
 
-  // @include 存在时不回退到 *://*/*，否则只声明 @include 的脚本会变成全站运行
-  const hasIncludeRules = metadata.include.length > 0;
-  const match = metadata.match.length > 0
-    ? metadata.match
-    : (hasIncludeRules ? [] : existingScript?.match || ['*://*/*']);
-  
+  // 有合法 UserScript 头时所有指令字段严格取解析结果（空数组即空），
+  // 只有无头遗留脚本才回退到已存储字段，避免删除指令后旧值继续生效。
+  const match = hasHeader ? metadata.match : (existingScript?.match || ['*://*/*']);
+  const exclude = hasHeader ? metadata.exclude : (existingScript?.exclude || []);
+  const include = hasHeader ? metadata.include : existingScript?.include;
+  const excludeMatch = hasHeader ? metadata.excludeMatch : existingScript?.excludeMatch;
+  const grant = hasHeader ? metadata.grant : existingScript?.grant;
+  const requireList = hasHeader ? metadata.require : existingScript?.require;
+  const resource = hasHeader ? metadata.resource : existingScript?.resource;
+  const connect = hasHeader ? metadata.connect : existingScript?.connect;
+  const noFrames = hasHeader ? Boolean(metadata.noFrames) : Boolean(existingScript?.noFrames);
+  const runAt = hasHeader ? normalizeRunAt(metadata.runAt) : normalizeRunAt(existingScript?.runAt);
+  const namespace = hasHeader ? metadata.namespace : existingScript?.namespace;
+  const description = hasHeader ? (metadata.description || '') : (existingScript?.description || '');
+  const version = hasHeader ? (metadata.version || '0.1') : (existingScript?.version || '0.1');
+  const icon = hasHeader ? metadata.icon : existingScript?.icon;
+  const homepage = hasHeader ? metadata.homepage : existingScript?.homepage;
+
   const script: UserScript = {
     id: existingScript?.id || generateUniqueId(),
     name: metadata.name || 'Untitled script',
-    description: metadata.description || existingScript?.description || '',
-    version: metadata.version || existingScript?.version || '0.1',
+    description,
+    version,
     match,
-    exclude: metadata.exclude.length > 0 ? metadata.exclude : existingScript?.exclude || [],
+    exclude,
     code: code,
     enabled: existingScript?.enabled ?? true,
-    runAt: metadata.runAt ? normalizeRunAt(metadata.runAt) : existingScript?.runAt || 'document-idle',
+    runAt,
     updatedAt: Date.now(),
     history: existingScript?.history || [],
-    namespace: metadata.namespace || existingScript?.namespace,
-    include: metadata.include.length > 0 ? metadata.include : existingScript?.include,
-    excludeMatch: metadata.excludeMatch.length > 0 ? metadata.excludeMatch : existingScript?.excludeMatch,
-    grant: metadata.grant.length > 0 ? metadata.grant : existingScript?.grant,
-    require: metadata.require.length > 0 ? metadata.require : existingScript?.require,
-    resource: metadata.resource.length > 0 ? metadata.resource : existingScript?.resource,
-    connect: metadata.connect.length > 0 ? metadata.connect : existingScript?.connect,
-    noFrames: metadata.noFrames || existingScript?.noFrames || false,
-    icon: metadata.icon || existingScript?.icon,
-    homepage: metadata.homepage || existingScript?.homepage
+    namespace,
+    include,
+    excludeMatch,
+    grant,
+    require: requireList,
+    resource,
+    connect,
+    noFrames,
+    icon,
+    homepage
   };
 
   await (await import('./scriptService')).saveScript(script, skipAutoSync);

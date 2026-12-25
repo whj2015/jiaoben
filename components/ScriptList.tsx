@@ -2,10 +2,11 @@ import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import { UserScript } from '../types';
 import { getScripts, toggleScript, deleteScript, importScripts, exportBackup } from '../services/scriptService';
 import { ToggleLeft, ToggleRight, Edit, Trash2, Box, Upload, Download, Search, Cloud } from 'lucide-react';
-import { translateMessage, useTranslation } from '../utils/i18n';
+import { translateGitHubError, translateGitHubErrorText, useTranslation } from '../utils/i18n';
 import { useToast } from './Toast';
 import { isGitHubAuthenticated } from '../services/githubAuth';
-import { checkScriptExistsInRepo, deleteScriptFromRepo } from '../services/githubRepo';
+import { deleteScriptFromRepo, toScriptFileName } from '../services/githubRepo';
+import { getCachedCloudFileNames, removeCloudScriptName, subscribeCloudCache } from '../utils/cloudCache';
 import { useDebounce } from '../utils/hooks';
 
 interface ScriptListProps {
@@ -41,9 +42,9 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
     );
   }, [scripts, debouncedSearchQuery]);
 
-  const loadScripts = useCallback(async () => {
+  const loadScripts = useCallback(async (silent: boolean = false) => {
     try {
-      setLoading(true);
+      if (!silent) setLoading(true);
       setError(null);
       const data = await getScripts();
       
@@ -51,25 +52,20 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
       setIsGitHubAuthed(authed);
       
       if (authed && data.length > 0) {
-        const scriptsWithStatus = await Promise.all(
-          data.map(async (script) => {
-            try {
-              const result = await checkScriptExistsInRepo(script.name);
-              return { ...script, isCloudScript: result.exists };
-            } catch {
-              return { ...script, isCloudScript: false };
-            }
-          })
-        );
-        setScripts(scriptsWithStatus);
+        // 只读本地缓存，不再为每个脚本单独请求 GitHub
+        const cloudFiles = await getCachedCloudFileNames();
+        setScripts(data.map((script) => ({
+          ...script,
+          isCloudScript: cloudFiles.has(toScriptFileName(script.name))
+        })));
       } else {
         setScripts(data);
       }
     } catch (err) {
       console.error('[ScriptList] Failed to load scripts:', err);
-      setError(t('loadError') + (err instanceof Error ? err.message : 'Unknown error'));
+      setError(t('loadError') + translateGitHubError(t, err));
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [t]);
 
@@ -77,13 +73,17 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
     loadScripts();
   }, [loadScripts]);
 
+  useEffect(() => subscribeCloudCache(() => {
+    void loadScripts(true);
+  }), [loadScripts]);
+
   const handleToggle = useCallback(async (id: string, current: boolean) => {
     try {
       await toggleScript(id, !current);
       await loadScripts();
     } catch (err) {
       console.error('[ScriptList] Failed to toggle script:', err);
-      showToast(t('toggleError') + (err instanceof Error ? err.message : 'Unknown error'), 'error');
+      showToast(t('toggleError') + translateGitHubError(t, err), 'error');
     }
   }, [loadScripts, t, showToast]);
 
@@ -96,20 +96,27 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
         t('deleteFromCloud'),
         async (deleteFromCloud: boolean) => {
           try {
-            await deleteScript(script.id);
-            
             if (deleteFromCloud) {
+              // 先删远端；失败时保留本地脚本并提示重试
               const result = await deleteScriptFromRepo(script.name);
               if (!result.success) {
                 console.warn('[ScriptList] Failed to delete from cloud:', result.error);
+                showToast(
+                  t('cloudDeleteFailed') + translateGitHubErrorText(t, result.error || ''),
+                  'error'
+                );
+                return;
               }
+              await removeCloudScriptName(script.name);
             }
             
-            await loadScripts();
+            await deleteScript(script.id);
+            await loadScripts(true);
             showToast(t('deletedNamed', { name: script.name }), 'success');
           } catch (err) {
             console.error('[ScriptList] Failed to delete script:', err);
-            showToast(t('importError') + translateMessage(t, err instanceof Error ? err.message : 'Unknown error'), 'error');
+            const prefix = deleteFromCloud ? t('cloudDeleteFailed') : t('importError');
+            showToast(prefix + translateGitHubError(t, err), 'error');
           }
         },
         undefined,
@@ -126,7 +133,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
             showToast(t('deletedNamed', { name: script.name }), 'success');
           } catch (err) {
             console.error('[ScriptList] Failed to delete script:', err);
-            showToast(t('importError') + translateMessage(t, err instanceof Error ? err.message : 'Unknown error'), 'error');
+            showToast(t('importError') + translateGitHubError(t, err), 'error');
           }
         },
         undefined,
@@ -157,7 +164,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
         await loadScripts();
       } catch (err) {
         console.error('[ScriptList] Import failed:', err);
-        showToast(t('importError') + translateMessage(t, err instanceof Error ? err.message : 'Unknown error'), 'error');
+        showToast(t('importError') + translateGitHubError(t, err), 'error');
       }
     }
   }, [loadScripts, t, showToast]);
@@ -170,7 +177,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
         await loadScripts();
       } catch (err) {
         console.error('[ScriptList] Import failed:', err);
-        showToast(t('importError') + translateMessage(t, err instanceof Error ? err.message : 'Unknown error'), 'error');
+        showToast(t('importError') + translateGitHubError(t, err), 'error');
       }
     }
   }, [loadScripts, t, showToast]);

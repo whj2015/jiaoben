@@ -4,8 +4,7 @@ import { encryptText, decryptText } from '../utils/encryption';
 import { parseScriptMetadata, normalizeRunAt } from '../utils/metadata';
 import { 
   chromeStorageGet, 
-  chromeStorageSet, 
-  chromeStorageSyncGet
+  chromeStorageSet
 } from '../utils/chromeApi';
 import { DEFAULT_SCRIPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE, APP_CONFIG } from '../config/appConfig';
 import { normalizeAIProvider } from './ai/credentials';
@@ -13,6 +12,9 @@ import { normalizeAIProvider } from './ai/credentials';
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_SCRIPT_NAME_LENGTH = APP_CONFIG.SCRIPT.MAX_NAME_LENGTH;
 const MAX_SCRIPT_COUNT = APP_CONFIG.SCRIPT.MAX_COUNT;
+const MAX_HISTORY_VERSIONS = APP_CONFIG.SCRIPT.MAX_HISTORY_VERSIONS;
+const HISTORY_BYTE_BUDGET = APP_CONFIG.SCRIPT.HISTORY_BYTE_BUDGET;
+const MAX_STORAGE_BYTES = APP_CONFIG.SCRIPT.MAX_STORAGE_BYTES;
 
 export const DEFAULT_SCRIPT_TEMPLATE = CONFIG_DEFAULT_TEMPLATE;
 
@@ -35,9 +37,39 @@ function validateScriptCode(code: string): boolean {
   return validateCode(code, MAX_SCRIPT_SIZE).valid;
 }
 
-function sanitizeScriptCode(code: string): string {
-  return code.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-}
+const byteLength = (value: string): number => {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(value).length;
+  }
+  return value.length;
+};
+
+/** 估算 user_scripts 写入 chrome.storage 后的字节数（保持存储结构不变）。 */
+export const estimateUserScriptsBytes = (scripts: UserScript[]): number =>
+  byteLength(JSON.stringify({ user_scripts: scripts }));
+
+/** 历史记录按条数与总字节预算裁剪（新版本优先保留）。 */
+export const trimHistoryToBudget = (
+  history: ScriptVersion[],
+  maxCount: number = MAX_HISTORY_VERSIONS,
+  maxBytes: number = HISTORY_BYTE_BUDGET
+): ScriptVersion[] => {
+  const kept: ScriptVersion[] = [];
+  let totalBytes = 0;
+  for (const entry of history.slice(0, maxCount)) {
+    const size = byteLength(JSON.stringify(entry));
+    if (totalBytes + size > maxBytes) break;
+    kept.push(entry);
+    totalBytes += size;
+  }
+  return kept;
+};
+
+const getStorageQuotaBytes = (): number => {
+  const runtime = (globalThis as { chrome?: { storage?: { local?: { QUOTA_BYTES?: number } } } }).chrome;
+  const quota = runtime?.storage?.local?.QUOTA_BYTES;
+  return typeof quota === 'number' && quota > 0 ? quota : MAX_STORAGE_BYTES;
+};
 
 export const parseMetadata = parseScriptMetadata;
 
@@ -60,9 +92,6 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
     throw new Error('Invalid script code or size exceeds limit');
   }
 
-  const sanitizedCode = sanitizeScriptCode(script.code);
-  script.code = sanitizedCode;
-
   const scripts = await getScripts();
   
   if (scripts.length >= MAX_SCRIPT_COUNT && !scripts.find(s => s.id === script.id)) {
@@ -84,15 +113,19 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
       };
       
       const existingHistory = oldScript.history || [];
-      script.history = [historyEntry, ...existingHistory].slice(0, APP_CONFIG.SCRIPT.MAX_HISTORY_VERSIONS);
+      script.history = trimHistoryToBudget([historyEntry, ...existingHistory]);
     } else {
-      script.history = oldScript.history || [];
+      script.history = trimHistoryToBudget(oldScript.history || []);
     }
 
     scripts[index] = script;
   } else {
     script.history = [];
     scripts.push(script);
+  }
+
+  if (estimateUserScriptsBytes(scripts) > getStorageQuotaBytes()) {
+    throw new Error('storageQuotaExceeded');
   }
 
   try {
@@ -330,11 +363,7 @@ const autoSyncAllScriptsToGitHub = async (): Promise<void> => {
 export const getStoredDeepSeekKey = async (): Promise<string> => {
   try {
     const localResult = await chromeStorageGet<string>(['deepseek_api_key']);
-    let encrypted = localResult.deepseek_api_key || '';
-    if (!encrypted) {
-      const syncResult = await chromeStorageSyncGet<string>(['deepseek_api_key']);
-      encrypted = syncResult.deepseek_api_key || '';
-    }
+    const encrypted = localResult.deepseek_api_key || '';
     if (encrypted) {
       return await decryptText(encrypted);
     }
@@ -434,11 +463,7 @@ export const setAutoSyncToGitHub = async (enabled: boolean): Promise<void> => {
 export const getStoredCustomAIConfig = async (): Promise<CustomAIConfig> => {
   try {
     const localResult = await chromeStorageGet<CustomAIConfig>(['custom_ai_config']);
-    let config = localResult.custom_ai_config;
-    if (!config) {
-      const syncResult = await chromeStorageSyncGet<CustomAIConfig>(['custom_ai_config']);
-      config = syncResult.custom_ai_config;
-    }
+    const config = localResult.custom_ai_config;
     const resolved = config ? { ...config } : { apiUrl: '', apiKey: '', model: '' };
     if (resolved.apiKey) {
       resolved.apiKey = await decryptText(resolved.apiKey);
