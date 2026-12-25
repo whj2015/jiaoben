@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/TailwindCSS-3.4.1-06B6D4?logo=tailwindcss" alt="TailwindCSS">
   <img src="https://img.shields.io/badge/Vite-5.1.6-646CFF?logo=vite" alt="Vite">
   <img src="https://img.shields.io/badge/Manifest-V3-blue?logo=googlechrome" alt="Manifest V3">
+  <img src="https://img.shields.io/badge/version-4.0.10-blue" alt="Version 4.0.10">
 </p>
 
 <p align="center">
@@ -64,7 +65,7 @@
 | 构建工具 | Vite 5 |
 | 样式方案 | TailwindCSS 3 |
 | UI 图标 | Lucide React |
-| AI SDK | Google GenAI SDK |
+| AI 接口 | DeepSeek / 自定义 OpenAI 兼容接口（客户端直连，凭据加密存储） |
 | 云同步 | GitHub REST API |
 | 测试框架 | Vitest + React Testing Library |
 
@@ -114,7 +115,7 @@
 - **DeepSeek（默认）**：打开 **设置 (Settings)** 页面，选择 DeepSeek 并填入 API Key；首次使用必须配置，否则生成会提示缺少 Key。
 - **自定义模型**：选择自定义提供商，填写 OpenAI 兼容的接口地址、API Key 与模型名。
 
-> 4.0.0 起已移除 Google Gemini 支持；旧版本保存过 GOOGLE provider 的用户会自动回退到 DeepSeek，并提示需要重新配置 API Key。
+> 当前版本 **4.0.10** 不包含 Google Gemini 支持；旧版本保存过 GOOGLE provider 的用户会自动回退到 DeepSeek，并提示需要重新配置 API Key。
 
 | 提供商 | 获取地址 |
 |--------|----------|
@@ -156,37 +157,24 @@
 
 ## 💻 开发命令
 
-```bash
-# 按 lock 文件安装依赖 (CI 使用)
-npm ci
+| 命令 | 说明 |
+|------|------|
+| `npm ci` | 按 `package-lock.json` 安装依赖（CI 使用） |
+| `npm install` | 安装/更新依赖并重建 lockfile |
+| `npm run dev` | 启动开发服务器（Express + Vite 中间件，带热更新） |
+| `npm start` | 通过 `tsx server.ts` 启动服务（生产静态托管可设 `NODE_ENV=production`） |
+| `npm run build` | 构建生产版本到 `dist/`，并写入带版本号的 `manifest.json` |
+| `npm run preview` | 预览构建结果 |
+| `npm run typecheck` | 类型检查（`tsc --noEmit`） |
+| `npm run test` | 运行单元测试（watch 模式） |
+| `npm run test:ci` | 单次运行全部单元测试（CI 使用） |
+| `npm run test:coverage` | 运行测试并生成覆盖率报告 |
+| `npm run test:ui` | 启动 Vitest UI |
+| `npm run check:boundaries` | 检查 domain / services / utils 依赖边界 |
+| `npm run check:build` | 检查 `background.js` / `content.js` 无顶层 import/export 且通过 `node --check` |
+| `npm run verify` | 依次执行边界检查、类型检查、单次测试、构建与构建产物检查 |
 
-# 启动开发服务器 (带热更新)
-npm run dev
-
-# 构建生产版本
-npm run build
-
-# 预览构建结果
-npm run preview
-
-# 类型检查 (tsc --noEmit)
-npm run typecheck
-
-# 运行单元测试
-npm run test
-
-# 单次运行单元测试 (CI 使用)
-npm run test:ci
-
-# 运行测试并生成覆盖率报告
-npm run test:coverage
-
-# 启动测试 UI 界面
-npm run test:ui
-
-# 一次性执行类型检查 + 单次测试 + 构建
-npm run verify
-```
+> 要求 Node.js 18+（见 `package.json` 的 `engines.node`）。
 
 ---
 
@@ -194,58 +182,87 @@ npm run verify
 
 ```
 jiaoben/
-├── components/              # React 组件
+├── App.tsx                 # 主应用组件（视图切换、登录态、自动同步注册、改名云端清理）
+├── background.ts           # Service Worker 入口（事件注册、消息路由、模块初始化）
+├── content.ts              # 内容脚本（GM 通道消息桥与校验）
+├── server.ts               # Express 服务端（本地预览 / 生产静态托管 + 安全头）
+├── types.ts                # TypeScript 类型定义
+├── manifest.json           # 扩展清单（MV3）
+├── components/             # React 组件
 │   ├── Header.tsx          # 顶部导航栏
-│   ├── ScriptList.tsx      # 脚本列表
-│   ├── ScriptEditor.tsx    # 脚本编辑器
-│   ├── GitHubSync.tsx      # GitHub 同步组件
-│   ├── GitHubUserStatus.tsx # GitHub 用户状态
-│   ├── Toast.tsx           # Toast 通知组件
+│   ├── ScriptList.tsx      # 脚本列表（只读云徽标缓存）
+│   ├── ScriptEditor.tsx    # 脚本编辑器（AI 辅助、历史、安全检测）
+│   ├── SettingsView.tsx    # 设置页（AI 凭据、GitHub 登录、导入导出、同步）
+│   ├── GitHubSync.tsx      # GitHub 同步进度/结果组件
+│   ├── GitHubUserStatus.tsx # GitHub 用户状态与登出弹层
+│   ├── Toast.tsx           # Toast 通知与 ConfirmDialog
 │   └── ErrorBoundary.tsx   # 错误边界
+├── hooks/                  # React Hooks
+│   ├── useAIGeneration.tsx # AI 生成状态轮询
+│   └── useGitHubSync.ts    # GitHub 同步控制器（中止、冲突处理）
+├── background/             # Service Worker 拆分模块
+│   ├── aiTaskHost.ts       # AI 任务状态机与落盘
+│   ├── gmBridge.ts         # GM 鉴权、token、GM_xhr、日志与 runtime 通道
+│   ├── userScriptRegistry.ts # 用户脚本注册队列与包装代码构建
+│   ├── tabInjection.ts     # tabs.onUpdated 调度、去重与 badge
+│   └── shared.ts           # 共享工具
+├── domain/                 # 纯领域逻辑（不依赖 chrome/fetch/React）
+│   ├── metadata.ts         # UserScript 元数据解析（保留原文）
+│   ├── scriptSecurity.ts   # 脚本安全分析与外部域名提取
+│   ├── versioning.ts       # @version semver 递增
+│   ├── scriptMatch.ts      # @match/@include/@exclude 与 @connect 匹配
+│   ├── gmAuth.ts           # GM token/nonce 鉴权
+│   ├── gmRedirect.ts       # GM 重定向逐跳校验
+│   ├── gmWrapper.ts        # GM 兼容包装代码生成
+│   ├── injectionPlan.ts    # 回退注入计划（同文档按脚本 id 去重）
+│   ├── injectionPolicy.ts  # 原生/回退注入策略
+│   ├── registrationPlan.ts # 注册差量计划
+│   ├── serialQueue.ts      # 串行队列
+│   └── syncConflict.ts     # 同步冲突检测与 diff 统计
 ├── services/               # 业务逻辑服务
-│   ├── scriptService.ts    # 脚本管理服务
-│   ├── ai/                 # AI 能力（prompt / SSE 解析 / provider 适配 / 任务状态机）
-│   ├── backgroundAI.ts     # 后台 AI 处理服务
+│   ├── scriptService.ts    # 脚本 CRUD、历史（30 条/2MB 预算）、导入导出、配额预检
+│   ├── scriptImport.ts     # 单脚本导入
+│   ├── settingsService.ts  # AI 凭据与设置读写
+│   ├── syncService.ts      # GitHub 同步编排（可中止、冲突、单文件错误）
 │   ├── githubAuth.ts       # GitHub 认证服务
-│   ├── githubRepo.ts       # GitHub 仓库操作服务
-│   ├── scriptImport.ts     # 脚本导入服务
-│   └── extensionService.ts # 扩展服务
+│   ├── githubRepo.ts       # GitHub 仓库操作（上传重试、删除、文件名清洗）
+│   ├── backgroundAI.ts     # 后台 AI 任务调用
+│   ├── extensionService.ts # 扩展服务
+│   ├── gmAssets.ts         # @require/@resource 预取缓存
+│   └── ai/                 # AI 能力（prompt / SSE / HTTP / provider / 任务状态机 / 凭据）
 ├── utils/                  # 工具函数
-│   ├── aiCode.ts          # AI 代码围栏清理与体积计算
-│   ├── i18n.tsx           # 国际化
-│   ├── helpers.ts         # 辅助函数
-│   ├── encryption.ts      # 加密工具
-│   ├── errors.ts          # 错误类型工具
-│   ├── simpleDiff.ts      # 文本对比
-│   ├── scriptSecurity.ts  # 脚本安全检查
-│   ├── metadata.ts        # 元数据解析
-│   ├── chromeApi.ts       # Chrome API 封装
-│   └── hooks.ts           # React Hooks
-├── config/                 # 配置文件
-│   └── appConfig.ts       # 应用配置
-├── tests/                  # 测试文件
-├── _locales/               # 国际化资源
-│   ├── zh_CN/             # 简体中文
-│   ├── en/                # English
-│   ├── ja/                # 日本語
-│   └── es/                # Español
+│   ├── aiCode.ts           # AI 代码围栏清理与体积计算
+│   ├── aiProgress.ts       # AI 进度与错误文案格式化
+│   ├── i18n.tsx            # 国际化与错误码映射
+│   ├── settingsStorage.ts  # 语言等轻量设置读写
+│   ├── helpers.ts          # 辅助函数（含按语言本地化的时间格式化）
+│   ├── encryption.ts       # Web Crypto 加密工具
+│   ├── errors.ts           # AppError / ErrorCodes
+│   ├── simpleDiff.ts       # 文本对比
+│   ├── cloudCache.ts       # 云端文件名缓存（纯缓存读写）
+│   ├── editorDraft.ts      # 编辑器草稿（sessionStorage）
+│   ├── chromeApi.ts        # Chrome API 封装
+│   └── hooks.ts            # React Hooks
+├── config/
+│   └── appConfig.ts        # 应用配置（版本、历史预算、配额、脚本限制）
+├── scripts/                # 工程检查脚本
+│   ├── check-boundaries.mjs
+│   └── check-build.mjs
+├── docs/                   # 冒烟清单与审查记录
+├── tests/                  # Vitest 测试文件
+├── _locales/               # 扩展国际化资源（zh_CN / en / ja / es）
 ├── icons/                  # 扩展图标 (PNG)
-├── server.ts              # Express 服务端 (本地预览 / 静态托管)
-├── types.ts               # TypeScript 类型定义
-├── App.tsx                # 主应用组件
-├── background.ts          # 后台脚本 (Service Worker)
-├── content.ts             # 内容脚本
-├── manifest.json          # 扩展清单
-├── vite.config.ts         # Vite 配置
-├── tailwind.config.js     # TailwindCSS 配置
-└── package.json           # 项目依赖
+├── vite.config.ts          # Vite 配置
+├── tailwind.config.js      # TailwindCSS 配置
+├── LICENSE                 # MIT 许可证
+└── package.json            # 项目依赖与脚本
 ```
 
 ---
 
 ## 🔧 Tampermonkey 兼容性
 
-EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容层，常见 `.user.js` 脚本可直接导入使用。
+EdgeGenius 4.0.10 按 Tampermonkey 的语义实现脚本导入与运行兼容层，常见 `.user.js` 脚本可直接导入使用。
 
 ### 支持的元数据指令
 
@@ -287,7 +304,7 @@ EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容
 - **重定向与连接白名单**：`GM_xmlhttpRequest` 使用 `redirect: 'manual'` 逐跳校验 `Location` 与最终 URL，只允许 `http(s)` 且通过 `@connect` 的地址；越权、非 http(s)、超跳数、opaque redirect 一律拒绝；303/301/302 时 POST 降级为 GET 并清理 body 相关头。
 - **executeScript 回退链路（已知限制）**：原生 messaging 不可用时回退页面 `postMessage` 通道，脚本运行在页面主世界（MAIN），页面可以观察包装代码与消息（包括嵌入的 token 与响应正文）；此时使用绑定 `scriptId:tabId` 的 tab token（覆盖复用、10 分钟 TTL）缩小暴露面，建议在扩展详情页启用「用户脚本」权限以使用原生链路。
 - `@require` / `@resource` 在注册阶段预取并内联，运行时不需要 `eval`，也不会放宽 manifest CSP。
-- manifest 权限与 v3.5.0 保持一致（未新增权限）。
+- 4.0.10 的 manifest 权限保持最小集合（`storage` / `scripting` / `userScripts` / `tabs` / `activeTab`），未新增权限；CSP 为 `script-src 'self'; object-src 'self'`。
 
 ### 已知差异
 
@@ -296,7 +313,7 @@ EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容
 - 未声明 `@match` / `@include` 的脚本仍按 `*://*/*` 运行（沿用旧版本行为），而 Tampermonkey 不会运行此类脚本。
 - `@grant` 仅用于 `GM_xmlhttpRequest` 的授权判定，其余 GM API 始终注入（与 Tampermonkey 的 `@grant none` 隐藏行为不同）。
 - `GM_registerMenuCommand` 只登记命令，扩展暂未提供命令菜单入口。
-- 严格 CSP 站点（如 github.com）上，未开启「用户脚本」权限时的 `executeScript` 回退注入会被页面 CSP 拦截（内联 `<script>` 无法执行）；开启原生 `userScripts` 后整页加载不受影响，且 SPA 路由变化不再触发内联重注入（v3.6.2 起）。
+- 严格 CSP 站点（如 github.com）上，未开启「用户脚本」权限时的 `executeScript` 回退注入会被页面 CSP 拦截（内联 `<script>` 无法执行）；开启原生 `userScripts` 后整页加载不受影响，且 SPA 路由变化不再触发内联重注入（4.0.10 行为）。
 - 回退注入路径在**同一文档内按脚本 id 去重**（不再按 `脚本 id + URL`）：SPA 路由变化后，当前文档中已注入过的脚本不会重复执行，只有新匹配且尚未注入的脚本会执行一次；整页刷新或新文档会重置去重集合。原生 `userScripts` 生效时 SPA 路由变化由原生 API 负责，同样不做内联回退重注入。
 - 使用 `executeScript` 回退注入时脚本运行在页面主世界（MAIN），隔离性弱于 `chrome.userScripts`，页面可观察包装代码与消息，属已知限制；建议在扩展详情页启用「用户脚本」权限。
 
