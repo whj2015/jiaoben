@@ -194,7 +194,8 @@ describe('AI Service - Provider Routing', () => {
       await generateScriptWithAI('test', vi.fn(), undefined, 'https://example.com/page');
 
       const systemContent = getSystemContent(mockFetch.mock.calls[0][1]);
-      expect(systemContent).toContain('https://example.com/page');
+      expect(systemContent).toContain('https://example.com');
+      expect(systemContent).not.toContain('https://example.com/page');
       expect(systemContent).toContain('上下文感知');
     });
   });

@@ -59,6 +59,7 @@ export const translations = {
     globalContext: 'Global',
     exportScript: 'Export File',
     untitledScript: 'Untitled Script',
+    customScriptDescription: 'User custom script',
     unsaved: 'Unsaved',
     unsavedChangesConfirm: 'You have unsaved changes. Leave anyway?',
     insertHeader: 'Insert Header',
@@ -137,6 +138,7 @@ export const translations = {
     providerMigratedHint: 'Google Gemini support was removed. Your provider has been switched to DeepSeek — add a DeepSeek API key to keep generating scripts.',
     deepseekKeyRequiredHint: 'DeepSeek is the default provider. Enter your DeepSeek API key below before generating or rewriting scripts.',
     customAIGuide: 'Enter any OpenAI-compatible API endpoint. Supports GPT, Claude, and other models.',
+    customApiUrlInvalid: 'Custom API URL must use https (http is only allowed for localhost).',
     customAIFormat: 'OpenAI Compatible',
     
     goToSettings: 'Settings',
@@ -271,6 +273,7 @@ export const translations = {
     globalContext: '全局',
     exportScript: '导出文件',
     untitledScript: '无标题脚本',
+    customScriptDescription: '用户自定义脚本',
     unsaved: '未保存',
     unsavedChangesConfirm: '当前有未保存的更改，确定放弃并离开吗？',
     insertHeader: '插入元数据头',
@@ -347,6 +350,7 @@ export const translations = {
     providerMigratedHint: 'Google Gemini 支持已移除，provider 已切换为 DeepSeek；请先填写 DeepSeek API Key 后再生成脚本。',
     deepseekKeyRequiredHint: 'DeepSeek 是默认 provider，首次使用请先在下方填写 DeepSeek API Key。',
     customAIGuide: '输入任意 OpenAI 兼容的 API 端点，支持 GPT、Claude 等模型。',
+    customApiUrlInvalid: '自定义 API 地址必须使用 https（仅 localhost 允许 http）。',
     customAIFormat: 'OpenAI 兼容格式',
     
     goToSettings: '去设置',
@@ -481,6 +485,7 @@ export const translations = {
     globalContext: '全体',
     exportScript: 'エクスポート',
     untitledScript: '無題のスクリプト',
+    customScriptDescription: 'ユーザー定義スクリプト',
     unsaved: '未保存',
     unsavedChangesConfirm: '未保存の変更があります。破棄して閉じますか？',
     insertHeader: 'ヘッダー挿入',
@@ -557,6 +562,7 @@ export const translations = {
     providerMigratedHint: 'Google Gemini のサポートは終了しました。provider は DeepSeek に切り替わりました。DeepSeek API Key を設定してください。',
     deepseekKeyRequiredHint: 'DeepSeek が既定の provider です。初回利用時は下に API Key を入力してください。',
     customAIGuide: 'OpenAI 互換の API エンドポイントを入力。GPT、Claude などのモデルに対応。',
+    customApiUrlInvalid: 'カスタム API URL は https を使用してください（localhost のみ http 可）。',
     customAIFormat: 'OpenAI 互換',
     
     goToSettings: '設定へ',
@@ -691,6 +697,7 @@ export const translations = {
     globalContext: 'Global',
     exportScript: 'Exportar',
     untitledScript: 'Script sin título',
+    customScriptDescription: 'Script personalizado del usuario',
     unsaved: 'Sin guardar',
     unsavedChangesConfirm: 'Hay cambios sin guardar. ¿Salir de todos modos?',
     insertHeader: 'Insertar cabecera',
@@ -767,6 +774,7 @@ export const translations = {
     providerMigratedHint: 'Se eliminó la compatibilidad con Google Gemini. El proveedor se cambió a DeepSeek; añade tu API Key de DeepSeek.',
     deepseekKeyRequiredHint: 'DeepSeek es el proveedor predeterminado. Introduce tu API Key de DeepSeek antes de generar.',
     customAIGuide: 'Ingresa cualquier endpoint API compatible con OpenAI. Soporta GPT, Claude y otros modelos.',
+    customApiUrlInvalid: 'La URL de API personalizada debe usar https (http solo se permite para localhost).',
     customAIFormat: 'Compatible OpenAI',
     
     goToSettings: 'Ir a Ajustes',

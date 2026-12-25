@@ -17,7 +17,7 @@ import {
   toGenerationStatus
 } from '../services/ai/task';
 
-/** 生成任务超过该时长仍未结束则判定为超时（请求超时 120s + 30s 缓冲） */
+/** 生成任务超过该时长没有新的流式活动则判定为超时（请求超时 120s + 30s 缓冲） */
 const AI_TASK_STALE_TIMEOUT = 150000;
 const SAVE_TASK_THROTTLE_MS = 300;
 

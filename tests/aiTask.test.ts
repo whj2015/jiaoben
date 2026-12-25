@@ -90,6 +90,23 @@ describe('AI generation task state machine', () => {
     expect(markTaskTimedOut(task, 500, 5000)).toBe(false);
   });
 
+  it('uses lastActivityAt for stale detection and refreshes it on chunks', () => {
+    const task = createTask(1000);
+    appendTaskChunk(task, 'chunk-1', 1400);
+
+    expect(task.lastActivityAt).toBe(1400);
+    expect(markTaskTimedOut(task, 500, 1800)).toBe(false);
+    expect(markTaskTimedOut(task, 500, 1901)).toBe(true);
+  });
+
+  it('falls back to startTime for legacy tasks without lastActivityAt', () => {
+    const task = createTask(1000);
+    delete task.lastActivityAt;
+
+    expect(markTaskTimedOut(task, 500, 1400)).toBe(false);
+    expect(markTaskTimedOut(task, 500, 1600)).toBe(true);
+  });
+
   it('maps tasks to the public status shape', () => {
     expect(toGenerationStatus(null)).toEqual({
       isGenerating: false,

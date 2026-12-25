@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bumpSemver, bumpVersionInCode } from '../domain/versioning';
+import { bumpSemver, bumpVersionInCode, prepareVersionedCode } from '../domain/versioning';
 
 describe('bumpSemver', () => {
   it('increments the patch segment', () => {
@@ -52,6 +52,36 @@ describe('bumpVersionInCode', () => {
     const result = bumpVersionInCode('console.log(1);');
 
     expect(result.code).toBe('console.log(1);');
+    expect(result.version).toBe('');
+  });
+});
+
+describe('prepareVersionedCode', () => {
+  const code = [
+    '// ==UserScript==',
+    '// @name         Demo',
+    '// @version      1.0.0',
+    '// ==/UserScript==',
+    'console.log(1);',
+    ''
+  ].join('\n');
+
+  it('does not bump when the body is unchanged', () => {
+    const result = prepareVersionedCode(code, code, true);
+    expect(result.code).toBe(code);
+    expect(result.version).toBe('');
+  });
+
+  it('bumps @version when the body actually changed', () => {
+    const changed = code.replace('console.log(1);', 'console.log(2);');
+    const result = prepareVersionedCode(changed, code, true);
+    expect(result.version).toBe('1.0.1');
+    expect(result.code).toContain('// @version      1.0.1');
+  });
+
+  it('does not bump for brand new scripts', () => {
+    const result = prepareVersionedCode(code, null, false);
+    expect(result.code).toBe(code);
     expect(result.version).toBe('');
   });
 });

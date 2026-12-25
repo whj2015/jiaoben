@@ -46,7 +46,7 @@ export async function streamChatCompletions(options: ChatCompletionsOptions): Pr
   });
 
   const response = options.timeoutMs
-    ? await withTimeout(fetchPromise, options.timeoutMs)
+    ? await withTimeout(fetchPromise, options.timeoutMs, options.signal)
     : await fetchPromise;
 
   if (!response.ok) {

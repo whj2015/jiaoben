@@ -5,7 +5,7 @@
 import { CustomAIConfig } from '../../types';
 import { DEFAULT_CUSTOM_MODEL } from './constants';
 import type { ProviderStreamOptions } from './types';
-import { isHttpUrl } from './http';
+import { isAllowedCustomApiUrl, isHttpUrl } from './http';
 import { streamChatCompletions } from './openaiCompatible';
 
 export interface CustomOpenAIStreamOptions extends ProviderStreamOptions {
@@ -16,6 +16,9 @@ export async function streamCustomOpenAI(options: CustomOpenAIStreamOptions): Pr
   const apiUrl = (options.config.apiUrl || '').trim();
   if (!isHttpUrl(apiUrl)) {
     throw new Error('Custom API URL must be http or https');
+  }
+  if (!isAllowedCustomApiUrl(apiUrl)) {
+    throw new Error('Custom API URL must use https (http is only allowed for localhost)');
   }
 
   await streamChatCompletions({

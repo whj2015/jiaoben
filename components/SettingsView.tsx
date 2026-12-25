@@ -30,6 +30,7 @@ import {
   migrateLegacyAIProvider
 } from '../services/settingsService';
 import { getStoredToken, loginWithToken } from '../services/githubAuth';
+import { isAllowedCustomApiUrl } from '../services/ai/http';
 import { translateGitHubError, translateMessage, useTranslation } from '../utils/i18n';
 import { AppError, ErrorCodes } from '../utils/errors';
 import { diffLines } from '../utils/simpleDiff';
@@ -169,6 +170,15 @@ const SettingsView: React.FC<SettingsViewProps> = ({
 
   const handleSaveKeys = async () => {
     if (!credentialsLoaded || saveStatus === 'saving') return;
+
+    if (
+      provider === AIProvider.CUSTOM &&
+      customConfig.apiUrl.trim() &&
+      !isAllowedCustomApiUrl(customConfig.apiUrl)
+    ) {
+      showToast(t('customApiUrlInvalid'), 'error');
+      return;
+    }
 
     clearSaveTimers();
     setSaveStatus('saving');

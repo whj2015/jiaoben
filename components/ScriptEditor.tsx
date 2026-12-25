@@ -9,7 +9,7 @@ import {
   exportScriptFile
 } from '../services/scriptService';
 import { buildDefaultScriptTemplate, APP_CONFIG } from '../config/appConfig';
-import { bumpVersionInCode } from '../domain/versioning';
+import { prepareVersionedCode } from '../domain/versioning';
 import { formatAIError, formatAIProgress } from '../utils/aiProgress';
 import { saveEditorDraft, loadEditorDraft, clearEditorDraft } from '../utils/editorDraft';
 import {
@@ -46,7 +46,7 @@ import { useTranslation } from '../utils/i18n';
 import { diffLines, processDiffWithContext } from '../utils/simpleDiff';
 import { formatTimestamp } from '../utils/helpers';
 import { stripMarkdownCodeFences, getByteSize, formatBytes } from '../utils/aiCode';
-import { hasValidMetadata } from '../domain/metadata';
+import { hasValidMetadata, parseScriptMetadata } from '../domain/metadata';
 import { useAIGeneration } from '../hooks/useAIGeneration';
 import { useToast } from './Toast';
 import { generateSecurityReport } from '../domain/scriptSecurity';
@@ -55,6 +55,8 @@ const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_PROMPT_LENGTH = 5000;
 const SAVE_STATUS_TIMEOUT = 2000;
 const MIN_CODE_LENGTH_FOR_UPDATE = 10;
+const SECURITY_SCAN_DEBOUNCE_MS = 250;
+const MAX_RENDERED_LINE_NUMBERS = 1000;
 
 interface ScriptEditorProps {
   initialScript?: UserScript | null;
@@ -80,28 +82,16 @@ interface ParsedDisplayMeta {
 }
 
 function parseDisplayMetadata(code: string): ParsedDisplayMeta {
-  const hasHeader = hasValidMetadata(code);
-  if (!hasHeader) {
+  if (!hasValidMetadata(code)) {
     return { name: '', version: '', matchCount: 0, hasHeader: false };
   }
-  const blockMatch = code.match(/\/\/ ==UserScript==([\s\S]*?)\/\/ ==\/UserScript==/);
-  if (!blockMatch) {
-    return { name: '', version: '', matchCount: 0, hasHeader: false };
-  }
-  let name = '';
-  let version = '';
-  let matchCount = 0;
-  for (const rawLine of blockMatch[1].split('\n')) {
-    const line = rawLine.trim();
-    if (!line.startsWith('// @')) continue;
-    const parts = line.substring(4).split(/\s+/);
-    const key = parts[0];
-    const value = parts.slice(1).join(' ').trim();
-    if (key === 'name' && value) name = value;
-    else if (key === 'version' && value) version = value;
-    else if ((key === 'match' || key === 'include') && value) matchCount++;
-  }
-  return { name, version, matchCount, hasHeader: true };
+  const metadata = parseScriptMetadata(code);
+  return {
+    name: metadata.name || '',
+    version: metadata.version || '',
+    matchCount: metadata.match.length + metadata.include.length,
+    hasHeader: true
+  };
 }
 
 function computeDiffCounts(oldCode: string, newCode: string): { added: number; removed: number } {
@@ -115,13 +105,13 @@ function computeDiffCounts(oldCode: string, newCode: string): { added: number; r
   return { added, removed };
 }
 
-function buildMetadataHeader(domain: string, fallbackName: string): string {
+function buildMetadataHeader(domain: string, fallbackName: string, description: string): string {
   const matchRule = domain && domain.includes('.') ? `*://${domain}/*` : '*://*/*';
   return `// ==UserScript==
 // @name         ${fallbackName}
 // @namespace    https://www.acgline.org/
 // @version      0.1.0
-// @description  用户自定义脚本
+// @description  ${description}
 // @match        ${matchRule}
 // @grant        none
 // ==/UserScript==
@@ -324,8 +314,17 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const templateRef = useRef(initialTemplate);
   const userEditedRef = useRef(false);
 
+  const [debouncedCode, setDebouncedCode] = useState(code);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedCode(code), SECURITY_SCAN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [code]);
+
   const displayMeta = useMemo(() => parseDisplayMetadata(code), [code]);
-  const securityReport = useMemo(() => generateSecurityReport(code), [code]);
+  // 输入时防抖 250ms；打开安全面板时改用当前代码即时计算（保存路径另行直接计算）
+  const securityScanSource = showSecurityPanel ? code : debouncedCode;
+  const securityReport = useMemo(() => generateSecurityReport(securityScanSource), [securityScanSource]);
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   const byteSize = useMemo(() => getByteSize(code), [code]);
   const isDirty = code !== savedCode;
@@ -376,6 +375,8 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       stopTimers();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      // 离开编辑器时释放已结束的任务；进行中的任务保留供重新进入后重连
+      void completeAIGeneration().catch(() => {});
     };
   }, [stopTimers]);
 
@@ -403,11 +404,14 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     async (codeToSave: string) => {
       try {
         const cleanedCode = stripMarkdownCodeFences(codeToSave) || codeToSave;
-        // 已存在的脚本保存时自动递增 @version，避免历史版本全是 v0.1
-        const versioned = localScriptId
-          ? bumpVersionInCode(cleanedCode)
-          : { code: cleanedCode, version: '' };
-        const script = createScriptFromCode(versioned.code, localScriptId);
+        const savedBaseline = stripMarkdownCodeFences(savedCode) || savedCode;
+        const isExisting = Boolean(localScriptId);
+        const bodyChanged = isExisting && cleanedCode !== savedBaseline;
+        // 仅正文相对上次保存发生变化时才递增 @version，未改动的重复保存不刷历史
+        const versioned = prepareVersionedCode(cleanedCode, savedBaseline, isExisting);
+        // 未改动时保留原始存储文本，避免仅因首尾空白差异追加历史版本
+        const persistedCode = isExisting && !bodyChanged && savedCode ? savedCode : versioned.code;
+        const script = createScriptFromCode(persistedCode, localScriptId);
         if (versioned.version) {
           script.version = versioned.version;
         }
@@ -416,7 +420,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           setLocalScriptId(script.id);
         }
 
-        setScriptName(parseDisplayMetadata(versioned.code).name || script.name);
+        setScriptName(parseDisplayMetadata(persistedCode).name || script.name);
         script.history = historyList;
 
         await saveScript(script);
@@ -436,8 +440,8 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
         clearEditorDraft(script.id);
         clearEditorDraft(localScriptId);
-        setSavedCode(versioned.code);
-        setCode(versioned.code);
+        setSavedCode(persistedCode);
+        setCode(persistedCode);
         setSaveStatus('saved');
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
@@ -455,7 +459,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         return false;
       }
     },
-    [localScriptId, historyList, refreshHistoryFromStorage, t, onRenameCloudCleanup]
+    [localScriptId, historyList, refreshHistoryFromStorage, t, onRenameCloudCleanup, savedCode]
   );
 
   const attachPollLoop = useCallback(
@@ -588,7 +592,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         const belongsHere =
           !bgStatus.scriptId || bgStatus.scriptId === (initialScript?.id ?? localScriptId);
         if (bgStatus.isGenerating && belongsHere) {
-          const snapshot = preAICodeRef.current ?? initialCode;
+          const snapshot = preAICodeRef.current ?? restoredCode;
           preAICodeRef.current = snapshot;
           setIsGenerating(true);
           setGenProgress(formatAIProgress(t, bgStatus));
@@ -599,10 +603,11 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           attachPollLoop(snapshot);
         } else if (!bgStatus.isGenerating && bgStatus.generatedCode && belongsHere) {
           const cleaned = stripMarkdownCodeFences(bgStatus.generatedCode);
-          if (cleaned && cleaned !== initialCode) {
-            const diffStats = computeDiffCounts(initialCode, cleaned);
+          const restoredBaseline = stripMarkdownCodeFences(restoredCode) || restoredCode;
+          if (cleaned && cleaned !== restoredBaseline) {
+            const diffStats = computeDiffCounts(restoredCode, cleaned);
             setPendingReview({
-              oldCode: initialCode,
+              oldCode: restoredCode,
               newCode: cleaned,
               added: diffStats.added,
               removed: diffStats.removed
@@ -776,23 +781,29 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   }, [code, commitSave]);
 
   const handleBack = useCallback(() => {
+    const clearDrafts = () => {
+      clearEditorDraft(localScriptId);
+      clearEditorDraft(initialScript?.id);
+    };
     if (isDirty) {
       showConfirm(
         t('unsavedChangesConfirm'),
         () => {
+          clearDrafts();
           onCancel();
         },
         () => {},
         { confirmLabel: t('discardChanges'), variant: 'warning' }
       );
     } else {
+      clearDrafts();
       onCancel();
     }
-  }, [isDirty, showConfirm, t, onCancel]);
+  }, [isDirty, showConfirm, t, onCancel, localScriptId, initialScript?.id]);
 
   const handleInsertHeader = useCallback(() => {
     if (hasValidMetadata(code)) return;
-    const header = buildMetadataHeader(rawDomain, t('untitledScript'));
+    const header = buildMetadataHeader(rawDomain, t('untitledScript'), t('customScriptDescription'));
     setCode(`${header}${code}`);
     textareaRef.current?.focus();
   }, [code, rawDomain, t]);
@@ -960,8 +971,9 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const headerTitle = displayMeta.name || scriptName || (localScriptId ? t('editorEdit') : t('editorNew'));
 
   const lineNumbers = useMemo(() => {
-    const nums = new Array<number>(lineCount);
-    for (let i = 0; i < lineCount; i++) nums[i] = i + 1;
+    const renderedCount = Math.min(lineCount, MAX_RENDERED_LINE_NUMBERS);
+    const nums = new Array<number>(renderedCount);
+    for (let i = 0; i < renderedCount; i++) nums[i] = i + 1;
     return nums;
   }, [lineCount]);
 
@@ -1225,12 +1237,14 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         {!wordWrap && (
           <div
             ref={gutterRef}
+            data-testid="line-number-gutter"
             aria-hidden="true"
             className="w-10 py-3 pr-2 text-right font-mono text-[13px] leading-5 text-slate-500 bg-slate-50/70 border-r border-slate-100 select-none overflow-hidden tabular-nums shrink-0"
           >
             {lineNumbers.map((num) => (
               <div key={num}>{num}</div>
             ))}
+            {lineCount > MAX_RENDERED_LINE_NUMBERS && <div>…</div>}
           </div>
         )}
         <textarea

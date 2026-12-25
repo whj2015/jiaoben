@@ -144,16 +144,16 @@ console.log("test");`;
     expect(metadata.match).toEqual([]);
   });
 
-  it('should escape HTML in metadata', () => {
+  it('should keep raw metadata text without HTML escaping', () => {
     const code = `// ==UserScript==
-// @name         <script>alert("xss")</script>
+// @name         A & B <script>alert("xss")</script>
 // @description  Test & Description
 // ==/UserScript==`;
 
     const metadata = parseMetadata(code);
     
-    expect(metadata.name).toBe('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
-    expect(metadata.description).toBe('Test &amp; Description');
+    expect(metadata.name).toBe('A & B <script>alert("xss")</script>');
+    expect(metadata.description).toBe('Test & Description');
   });
 });
 

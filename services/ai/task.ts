@@ -38,6 +38,7 @@ export function createGenerationTask(params: CreateTaskParams): AIGenerationTask
     progressKey: TASK_PROGRESS.generating,
     generatedCode: '',
     startTime: now,
+    lastActivityAt: now,
     requirement: params.requirement,
     currentCode: params.currentCode,
     contextUrl: params.contextUrl
@@ -48,17 +49,18 @@ export function isTaskGenerating(task: AIGenerationTask | null | undefined): boo
   return Boolean(task && task.status === 'generating');
 }
 
-export function setTaskProgress(task: AIGenerationTask): void {
+export function setTaskProgress(task: AIGenerationTask, now: number = Date.now()): void {
   if (!isTaskGenerating(task)) return;
   task.progressKey = TASK_PROGRESS.generating;
   task.progressMeta = task.generatedCode.split('\n').length;
+  task.lastActivityAt = now;
 }
 
 /** 追加流式片段（保留原始输出，完成时统一剥离代码围栏）。 */
-export function appendTaskChunk(task: AIGenerationTask, text: string): void {
+export function appendTaskChunk(task: AIGenerationTask, text: string, now: number = Date.now()): void {
   if (!isTaskGenerating(task)) return;
   task.generatedCode += text;
-  setTaskProgress(task);
+  setTaskProgress(task, now);
 }
 
 export function markTaskCompleted(task: AIGenerationTask): void {
@@ -93,7 +95,8 @@ export function markTaskTimedOut(
   now: number = Date.now()
 ): boolean {
   if (task.status !== 'generating') return false;
-  if (now - task.startTime <= staleMs) return false;
+  const lastActivity = task.lastActivityAt ?? task.startTime;
+  if (now - lastActivity <= staleMs) return false;
   task.status = 'error';
   task.error = TASK_ERROR.timeout;
   return true;

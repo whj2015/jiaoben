@@ -26,3 +26,18 @@ export const bumpVersionInCode = (code: string): { code: string; version: string
     version: nextVersion
   };
 };
+
+/**
+ * 保存前准备版本号：仅已存在脚本且正文相对上次保存发生变化时递增 @version，
+ * 未改动的重复保存保持原样，避免刷新历史版本。
+ */
+export const prepareVersionedCode = (
+  code: string,
+  previousCode: string | null | undefined,
+  isExisting: boolean
+): { code: string; version: string } => {
+  if (!isExisting || previousCode === code) {
+    return { code, version: '' };
+  }
+  return bumpVersionInCode(code);
+};

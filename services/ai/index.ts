@@ -8,9 +8,17 @@ import { resolveProviderCredentials } from './credentials';
 import { runChatGeneration, runScriptGeneration } from './generation';
 import { sanitizeUserInput } from './prompt';
 
-export { MAX_INPUT_LENGTH, MAX_RESPONSE_LENGTH, MAX_OUTPUT_TOKENS, MIN_API_KEY_LENGTH } from './constants';
+export { MAX_INPUT_LENGTH, MAX_RESPONSE_LENGTH, MAX_OUTPUT_TOKENS, MIN_API_KEY_LENGTH, SSE_IDLE_TIMEOUT } from './constants';
 export { readSseStream, parseSseDataLine, SSE_DONE } from './sse';
-export { buildScriptPrompt, sanitizeUserInput, CHAT_SYSTEM_INSTRUCTION } from './prompt';
+export { isAllowedCustomApiUrl } from './http';
+export {
+  buildScriptPrompt,
+  sanitizeUserInput,
+  truncateCurrentCode,
+  extractContextOrigin,
+  CHAT_SYSTEM_INSTRUCTION,
+  MAX_CURRENT_CODE_LENGTH
+} from './prompt';
 export { resolveProviderCredentials } from './credentials';
 export type { AIProviderCredentials } from './credentials';
 export { runScriptGeneration, runChatGeneration, ensureProviderCredentials } from './generation';

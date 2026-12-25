@@ -7,7 +7,8 @@
  * - 最后一个事件没有换行结尾
  */
 
-import { MAX_RESPONSE_LENGTH } from './constants';
+import { MAX_RESPONSE_LENGTH, SSE_IDLE_TIMEOUT } from './constants';
+import { TimeoutError } from './http';
 
 export const SSE_DATA_PREFIX = 'data:';
 export const SSE_DONE = '[DONE]';
@@ -19,6 +20,8 @@ export interface SseReadOptions {
   signal?: AbortSignal;
   /** 累积文本上限，达到后停止读取 */
   maxLength?: number;
+  /** 两次数据之间的空闲超时，默认 30s */
+  idleTimeoutMs?: number;
 }
 
 /**
@@ -45,9 +48,52 @@ export async function readSseStream(response: Response, options: SseReadOptions)
 
   const decoder = new TextDecoder();
   const maxLength = options.maxLength ?? MAX_RESPONSE_LENGTH;
+  const idleTimeoutMs = options.idleTimeoutMs ?? SSE_IDLE_TIMEOUT;
   let buffer = '';
   let total = 0;
   let finished = false;
+
+  const readNext = (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (options.signal?.aborted) {
+      return Promise.reject(createAbortError());
+    }
+    if (!idleTimeoutMs || idleTimeoutMs <= 0) {
+      return reader.read();
+    }
+    return new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+      let settled = false;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanup = () => {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        options.signal?.removeEventListener('abort', onAbort);
+      };
+
+      const settle = (callback: () => void) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        callback();
+      };
+
+      const onAbort = () => settle(() => reject(createAbortError()));
+
+      timer = setTimeout(() => {
+        settle(() =>
+          reject(new TimeoutError(`SSE stream idle timeout after ${idleTimeoutMs}ms`))
+        );
+      }, idleTimeoutMs);
+      options.signal?.addEventListener('abort', onAbort, { once: true });
+
+      reader.read().then(
+        (result) => settle(() => resolve(result)),
+        (error) => settle(() => reject(error))
+      );
+    });
+  };
 
   const handleLine = (line: string): boolean => {
     const data = parseSseDataLine(line);
@@ -87,7 +133,14 @@ export async function readSseStream(response: Response, options: SseReadOptions)
       throw createAbortError();
     }
 
-    const { done, value } = await reader.read();
+    let readResult: ReadableStreamReadResult<Uint8Array>;
+    try {
+      readResult = await readNext();
+    } catch (error) {
+      await reader.cancel().catch(() => undefined);
+      throw error;
+    }
+    const { done, value } = readResult;
     if (done) break;
 
     buffer += decoder.decode(value, { stream: true });

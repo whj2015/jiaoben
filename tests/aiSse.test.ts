@@ -151,5 +151,25 @@ describe('SSE parser', () => {
         readSseStream(response, { extractDelta: extractText, onDelta: vi.fn() })
       ).rejects.toThrow('No response body');
     });
+
+    it('rejects when the stream stays idle beyond the idle timeout', async () => {
+      const cancel = vi.fn(async () => undefined);
+      const reader = {
+        read: vi.fn(() => new Promise<ReadableStreamReadResult<Uint8Array>>(() => undefined)),
+        cancel
+      };
+      const response = {
+        body: { getReader: () => reader }
+      } as unknown as Response;
+
+      await expect(
+        readSseStream(response, {
+          extractDelta: extractText,
+          onDelta: vi.fn(),
+          idleTimeoutMs: 20
+        })
+      ).rejects.toThrow(/idle timeout/i);
+      expect(cancel).toHaveBeenCalled();
+    });
   });
 });

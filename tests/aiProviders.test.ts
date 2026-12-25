@@ -108,6 +108,28 @@ describe('AI provider adapters', () => {
       ).rejects.toThrow('Custom API URL must be http or https');
       expect(mockFetch).not.toHaveBeenCalled();
     });
+
+    it('rejects insecure http endpoints for non-local hosts', async () => {
+      await expect(
+        streamCustomOpenAI({
+          ...baseOptions,
+          config: { apiUrl: 'http://api.example.com/v1/chat', apiKey: 'sk-custom-123456', model: 'm' }
+        })
+      ).rejects.toThrow(/must use https/i);
+      expect(mockFetch).not.toHaveBeenCalled();
+    });
+
+    it('allows http endpoints on localhost', async () => {
+      mockFetch.mockResolvedValueOnce(sseResponse(openAiEvents(['ok'])));
+
+      await streamCustomOpenAI({
+        ...baseOptions,
+        config: { apiUrl: 'http://localhost:11434/v1/chat', apiKey: 'sk-custom-123456', model: 'm' }
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe('http://localhost:11434/v1/chat');
+    });
   });
 
   describe('generation layer', () => {

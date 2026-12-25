@@ -14,3 +14,6 @@ export const DEFAULT_CUSTOM_MODEL = 'gpt-3.5-turbo';
 
 /** popup / web 端等待响应头的超时（Service Worker 不设该超时，避免长任务被误杀） */
 export const STREAM_HEADER_TIMEOUT = 60000;
+
+/** SSE 流两次数据之间的最大空闲时间，超过则中止请求 */
+export const SSE_IDLE_TIMEOUT = 30000;

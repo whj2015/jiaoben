@@ -208,6 +208,8 @@ export interface AIGenerationTask {
   generatedCode: string;
   error?: string;
   startTime: number;
+  /** 最近一次收到流式片段/进度的时间，用于 stale 超时判定 */
+  lastActivityAt?: number;
   requirement: string;
   currentCode?: string;
   contextUrl?: string;

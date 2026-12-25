@@ -1,5 +1,4 @@
 import { ScriptMetadata } from '../types';
-import { escapeHtml } from '../utils/helpers';
 
 const META_BLOCK_REGEX = /\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/;
 const DIRECTIVE_REGEX = /^\s*\/\/\s*@([^\s]+)\s*(.*)$/;
@@ -92,7 +91,7 @@ export const parseScriptMetadata = (
         metadata.namespace = value;
         break;
       case 'version':
-        metadata.version = escapeHtml(value);
+        metadata.version = value;
         break;
       case 'description':
         rawDescription = value;
@@ -171,12 +170,12 @@ export const parseScriptMetadata = (
   }
 
   const localizedName = pickLocalized(localizedNames, options.preferredLanguage);
-  metadata.name = escapeHtml(localizedName || rawName) || DEFAULT_SCRIPT_NAME;
+  metadata.name = localizedName || rawName || DEFAULT_SCRIPT_NAME;
 
   const localizedDescription = pickLocalized(localizedDescriptions, options.preferredLanguage);
   const description = localizedDescription || rawDescription;
   if (description) {
-    metadata.description = escapeHtml(description);
+    metadata.description = description;
   }
 
   return metadata;

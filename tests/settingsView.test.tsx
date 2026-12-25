@@ -207,6 +207,37 @@ describe('SettingsView', () => {
     expect(input.accept).toBe('.js,.json');
   });
 
+  it('validates custom API URLs and allows local http endpoints on save', async () => {
+    mocks.getStoredAIProvider.mockResolvedValue(AIProvider.CUSTOM);
+    mocks.getStoredCustomAIConfig.mockResolvedValue({
+      apiUrl: 'http://api.example.com/v1/chat',
+      apiKey: 'custom-key',
+      model: 'model-x'
+    });
+
+    renderSettings();
+    const saveButton = screen.getByRole('button', { name: '保存' }) as HTMLButtonElement;
+    await waitFor(() => expect(saveButton.disabled).toBe(false));
+    fireEvent.click(saveButton);
+
+    await waitFor(() =>
+      expect(screen.getByText('自定义 API 地址必须使用 https（仅 localhost 允许 http）。')).toBeTruthy()
+    );
+    expect(mocks.setStoredCustomAIConfig).not.toHaveBeenCalled();
+
+    const urlInput = screen.getByPlaceholderText('https://api.example.com/v1/chat/completions');
+    fireEvent.change(urlInput, { target: { value: 'http://localhost:11434/v1/chat' } });
+    fireEvent.click(saveButton);
+
+    await waitFor(() =>
+      expect(mocks.setStoredCustomAIConfig).toHaveBeenCalledWith({
+        apiUrl: 'http://localhost:11434/v1/chat',
+        apiKey: 'custom-key',
+        model: 'model-x'
+      })
+    );
+  });
+
   it('renders local/cloud diff preview in the conflict panel', async () => {
     mocks.sync.syncConflicts = [
       {

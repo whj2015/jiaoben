@@ -23,6 +23,7 @@ import { LanguageProvider, useTranslation } from './utils/i18n';
 import { formatAIProgress } from './utils/aiProgress';
 import { AIGenerationProvider, useAIGeneration } from './hooks/useAIGeneration';
 import { addCloudScriptName, clearCloudCache, removeCloudScriptName } from './utils/cloudCache';
+import { clearEditorDraft } from './utils/editorDraft';
 
 /** 检测当前运行环境是否可用原生用户脚本 API（权限未开或浏览器不支持时为 false） */
 const hasUserScriptsApi = (): boolean => {
@@ -176,11 +177,18 @@ const MainApp: React.FC = () => {
       action();
       return;
     }
-    showConfirm(t('unsavedChangesConfirm'), action, () => {}, {
-      confirmLabel: t('discardChanges'),
-      variant: 'warning'
-    });
-  }, [showConfirm, t]);
+    showConfirm(
+      t('unsavedChangesConfirm'),
+      () => {
+        // 用户明确选择放弃修改：清掉草稿，避免再次进入编辑器时恢复被放弃的内容
+        clearEditorDraft(editingScript?.id ?? null);
+        clearEditorDraft(null);
+        action();
+      },
+      () => {},
+      { confirmLabel: t('discardChanges'), variant: 'warning' }
+    );
+  }, [showConfirm, t, editingScript?.id]);
 
   const handleEdit = (script: UserScript) => { setEditingScript(script); setView(ViewState.EDITOR); };
 

@@ -6,6 +6,10 @@
 
 import { MAX_INPUT_LENGTH } from './constants';
 
+/** 当前代码传给模型时的字符预算：超出时保留首尾并插入截断标记 */
+export const MAX_CURRENT_CODE_LENGTH = 20000;
+export const CODE_TRUNCATION_MARKER = '\n... [已截断 / truncated] ...\n';
+
 export const CHAT_SYSTEM_INSTRUCTION =
   '你是一个浏览器扩展管理器中的智能 AI 助手。请使用中文协助用户完成网页浏览任务、总结内容、解释脚本代码或回答技术问题。';
 
@@ -28,12 +32,39 @@ export function sanitizeUserInput(input: string | undefined | null): string {
     .substring(0, MAX_INPUT_LENGTH);
 }
 
+/** 保留首尾字符并插入截断标记；未超限时原样返回。 */
+export function truncateCurrentCode(
+  code: string,
+  maxLength: number = MAX_CURRENT_CODE_LENGTH
+): string {
+  if (!code || code.length <= maxLength) return code;
+  const available = Math.max(0, maxLength - CODE_TRUNCATION_MARKER.length);
+  const headLength = Math.ceil(available / 2);
+  const tailLength = available - headLength;
+  const head = code.slice(0, headLength);
+  const tail = tailLength > 0 ? code.slice(code.length - tailLength) : '';
+  return `${head}${CODE_TRUNCATION_MARKER}${tail}`;
+}
+
+/** 上下文 URL 只保留 origin，避免把查询参数/路径里的敏感信息发给模型。 */
+export function extractContextOrigin(contextUrl: string | undefined | null): string {
+  const sanitized = sanitizeUserInput(contextUrl);
+  if (!sanitized) return '';
+  try {
+    const origin = new URL(sanitized).origin;
+    return origin === 'null' ? '' : origin;
+  } catch {
+    return '';
+  }
+}
+
 /**
  * 构建用户脚本生成 / 改写的系统提示词与用户消息。
  */
 export function buildScriptPrompt(input: ScriptPromptInput): ScriptPrompt {
   const sanitizedRequirement = sanitizeUserInput(input.requirement);
-  const sanitizedContextUrl = input.contextUrl ? sanitizeUserInput(input.contextUrl) : '';
+  const sanitizedContextUrl = extractContextOrigin(input.contextUrl);
+  const currentCode = input.currentCode ? truncateCurrentCode(input.currentCode) : '';
 
   let systemInstruction = `你是一位精通 UserScript (Tampermonkey/Violentmonkey) 的 JavaScript 开发专家。
     你的任务是根据用户的需求编写完整、有效的 UserScript。
@@ -83,7 +114,7 @@ export function buildScriptPrompt(input: ScriptPromptInput): ScriptPrompt {
 
   let userContent = sanitizedRequirement;
 
-  if (input.currentCode) {
+  if (currentCode) {
     systemInstruction = `你是一位 UserScript 开发专家。
       你的任务是修改现有的 UserScript 以满足新的需求，同时严格保留现有功能。
       
@@ -110,7 +141,7 @@ export function buildScriptPrompt(input: ScriptPromptInput): ScriptPrompt {
       systemInstruction += `\n上下文 URL: ${sanitizedContextUrl} (使用此 URL 验证逻辑是否符合当前站点)`;
     }
 
-    userContent = `原始代码：\n${input.currentCode}\n\n新需求：\n${sanitizedRequirement}\n\n指令：\n将新需求应用于原始代码，且不丢失现有功能。适当更新 @version。返回完整的更新后代码。`;
+    userContent = `原始代码：\n${currentCode}\n\n新需求：\n${sanitizedRequirement}\n\n指令：\n将新需求应用于原始代码，且不丢失现有功能。适当更新 @version。返回完整的更新后代码。`;
   }
 
   return { systemInstruction, userContent };
