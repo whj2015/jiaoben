@@ -1,19 +1,21 @@
 {
   "name": "edge-genius-extension",
   "private": true,
-  "version": "3.5.0",
+  "version": "4.0.2",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
+    "typecheck": "tsc --noEmit",
     "test": "vitest",
+    "test:ci": "vitest run",
     "test:ui": "vitest --ui",
-    "test:coverage": "vitest --coverage"
+    "test:coverage": "vitest --coverage",
+    "verify": "npm run typecheck && npm run test:ci && npm run build"
   },
   "dependencies": {
-    "@google/genai": "^2.4.0",
     "@types/express": "^5.0.6",
     "express": "^5.3.0",
     "lucide-react": "^0.344.0",

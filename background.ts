@@ -1,26 +1,51 @@
 // background.ts
 // 该文件在 Service Worker 环境中运行
 
-import { decryptText, getDeviceKeyForServiceWorker } from './utils/encryption';
-import { stripMarkdownCodeFences } from './utils/aiCode';
-import { AIGenerationStatus, AIGenerationTask, CustomAIConfig } from './types';
+import { AIGenerationStatus, AIGenerationTask } from './types';
+import { buildWrappedUserScript, sanitizeScriptName } from './utils/gmWrapper';
+import {
+  buildRegistrationPatterns,
+  grantsGMXmlHttpRequest,
+  isConnectAllowed,
+  resolveCompatConfig,
+  scriptMatchesUrl,
+  ScriptCompatConfig
+} from './utils/scriptMatch';
+import { GmRequestGuard, GmTokenRecord, generateGmToken, isValidGmNonce, isValidGmToken } from './utils/gmAuth';
+import { decideFallbackInjection, InjectionPhase } from './utils/injectionPolicy';
+import { planFallbackInjection } from './utils/injectionPlan';
+import { computeScriptRegistrationSignature, planRegistration } from './utils/registrationPlan';
+import { createSerialQueue } from './utils/serialQueue';
+import { loadRuntimeAssets } from './services/gmAssets';
+import { resolveProviderCredentials } from './services/ai/credentials';
+import { runScriptGeneration } from './services/ai/generation';
+import {
+  appendTaskChunk,
+  createGenerationTask,
+  markTaskCancelled,
+  markTaskCompleted,
+  markTaskFailed,
+  markTaskTimedOut,
+  toGenerationStatus
+} from './services/ai/task';
+import { APP_CONFIG } from './config/appConfig';
 
-const GM_XHR_REQUEST = 'EG_GM_xhr_request';
-const GM_XHR_RESPONSE = 'EG_GM_xhr_response';
-const SCRIPT_LOG_EVENT = 'EG_SCRIPT_LOG';
-
-const REQUEST_TIMEOUT = 120000;
-const MAX_RESPONSE_LENGTH = 100000;
-const MAX_INPUT_LENGTH = 10000;
-const MIN_API_KEY_LENGTH = 10;
-const MAX_OUTPUT_TOKENS = 8192;
+/** 生成任务超过该时长仍未结束则判定为超时（请求超时 120s + 30s 缓冲） */
+const AI_TASK_STALE_TIMEOUT = 150000;
 const GM_XHR_TIMEOUT = 60000;
+const GM_XHR_TIMEOUT_MAX = 120000;
 const GM_XHR_MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
 const SAVE_TASK_THROTTLE_MS = 300;
 const LOG_STORAGE_KEY = 'script_logs';
 const MAX_LOGS_PER_SCRIPT = 100;
 const MAX_TOTAL_LOGS = 1000;
 const TAB_COUNTS_SESSION_KEY = 'tab_script_counts';
+const REGISTRATION_SIGNATURES_KEY = 'script_registration_signatures';
+const REGISTRATION_STRATEGY_KEY = 'registration_strategy_full';
+const SCRIPT_LOG_ENABLED_KEY = 'script_logs_enabled';
+const GM_TOKEN_STORAGE_KEY = 'gm_instance_tokens_v1';
+const GM_TOKEN_SAVE_THROTTLE_MS = 500;
+const TAB_TOKEN_TTL_MS = 10 * 60 * 1000;
 
 let currentTask: AIGenerationTask | null = null;
 let abortController: AbortController | null = null;
@@ -35,7 +60,15 @@ interface ScriptInfo {
   enabled: boolean;
   match?: string[];
   exclude?: string[];
+  include?: string[];
+  excludeMatch?: string[];
+  grant?: string[];
+  require?: string[];
+  resource?: Array<{ name: string; url: string }>;
+  connect?: string[];
+  noFrames?: boolean;
   runAt?: 'document-start' | 'document-end' | 'document-idle';
+  updatedAt?: number;
 }
 
 interface XHRPayload {
@@ -44,6 +77,14 @@ interface XHRPayload {
   headers?: Record<string, string>;
   data?: string;
   binary?: boolean;
+}
+
+interface GMXhrPayload extends XHRPayload {
+  requestId?: string;
+  scriptId?: string;
+  token?: string;
+  nonce?: string;
+  timeout?: number;
 }
 
 interface StoredScriptLog {
@@ -101,13 +142,77 @@ function isValidHttpUrl(url: string): boolean {
   }
 }
 
-function scriptAllowsGMXhr(code: string): boolean {
-  if (!code) return false;
-  return /@grant\s+(GM_xmlhttpRequest|GM\.xmlHttpRequest)\b/.test(code);
+const gmGuard = new GmRequestGuard();
+let gmTokensLoaded = false;
+let gmTokenSaveTimer: ReturnType<typeof setTimeout> | null = null;
+const gmXhrControllers = new Map<string, { scriptId: string; controller: AbortController; abortedByUser: boolean }>();
+
+async function ensureGmTokensLoaded(): Promise<void> {
+  if (gmTokensLoaded) return;
+  gmTokensLoaded = true;
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      const data = await chrome.storage.session.get([GM_TOKEN_STORAGE_KEY]);
+      gmGuard.restore(data[GM_TOKEN_STORAGE_KEY] as Record<string, GmTokenRecord[]> | undefined);
+      gmGuard.pruneTokens();
+    }
+  } catch {
+    // Ignore session storage errors
+  }
 }
 
-function sanitizeScriptName(name: string): string {
-  return name.replace(/[<>:"/\\|?*\x00-\x1F]/g, '').substring(0, 200);
+async function persistGmTokens(): Promise<void> {
+  try {
+    if (typeof chrome !== 'undefined' && chrome.storage?.session) {
+      await chrome.storage.session.set({ [GM_TOKEN_STORAGE_KEY]: gmGuard.serialize() });
+    }
+  } catch {
+    // Ignore session storage errors
+  }
+}
+
+function schedulePersistGmTokens(): void {
+  if (gmTokenSaveTimer) return;
+  gmTokenSaveTimer = setTimeout(() => {
+    gmTokenSaveTimer = null;
+    void persistGmTokens();
+  }, GM_TOKEN_SAVE_THROTTLE_MS);
+}
+
+/**
+ * 脚本实例 token：注册 user script 时写入包装代码，
+ * 页面（USER_SCRIPT world）读不到，用于证明请求来自该脚本实例。
+ */
+async function getOrCreateInstanceToken(scriptId: string): Promise<string> {
+  await ensureGmTokensLoaded();
+  const existing = gmGuard.getInstanceToken(scriptId);
+  if (existing) return existing;
+
+  const token = generateGmToken();
+  gmGuard.registerToken(scriptId, token);
+  schedulePersistGmTokens();
+  return token;
+}
+
+/**
+ * executeScript(MAIN) 回退注入时页面可以读到 token，
+ * 因此额外绑定 tabId 并设置较短有效期，缩小暴露面。
+ */
+async function getOrCreateTabToken(scriptId: string, tabId: number): Promise<string> {
+  await ensureGmTokensLoaded();
+  const token = generateGmToken();
+  gmGuard.registerToken(scriptId, token, { tabId, ttlMs: TAB_TOKEN_TTL_MS });
+  schedulePersistGmTokens();
+  return token;
+}
+
+async function getStoredScripts(): Promise<ScriptInfo[]> {
+  try {
+    const result = await chrome.storage.local.get(['user_scripts']);
+    return (result.user_scripts || []) as ScriptInfo[];
+  } catch {
+    return [];
+  }
 }
 
 async function persistTabScriptCounts(): Promise<void> {
@@ -153,123 +258,22 @@ async function updateBadge(tabId: number) {
   }
 }
 
-function matchesRule(url: string, rule: string): boolean {
-  if (!url || !rule) return false;
-  const trimmed = rule.trim();
-  if (trimmed === '<all_urls>' || trimmed === '*' || trimmed === '*://*/*') {
-    return isValidUrl(url);
-  }
+let scriptLoggingEnabledCache: boolean | null = null;
 
+/**
+ * 脚本日志持久化默认关闭（GM_log 仍然会打到页面控制台）。
+ * 需要排查时把 storage.local 的 script_logs_enabled 置为 true 即可，
+ * 避免每条日志都全量读写 chrome.storage.local 拖慢注入。
+ */
+async function isScriptLoggingEnabled(): Promise<boolean> {
+  if (scriptLoggingEnabledCache !== null) return scriptLoggingEnabledCache;
   try {
-    // Standard match pattern support: scheme://host/path
-    const matchPatternRegex = /^(\*|https?|ftp|file):\/\/([^/]*)(\/.*)$/;
-    const patternMatch = trimmed.match(matchPatternRegex);
-    if (patternMatch) {
-      const [, scheme, host, path] = patternMatch;
-      const parsed = new URL(url);
-      if (scheme === '*') {
-        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-      } else if (parsed.protocol !== `${scheme}:`) {
-        return false;
-      }
-
-      if (host !== '*') {
-        if (host.startsWith('*.')) {
-          const baseDomain = host.slice(2).toLowerCase();
-          const hostname = parsed.hostname.toLowerCase();
-          if (hostname !== baseDomain && !hostname.endsWith(`.${baseDomain}`)) {
-            return false;
-          }
-        } else if (parsed.hostname.toLowerCase() !== host.toLowerCase()) {
-          return false;
-        }
-      }
-
-      const escapeRegex = (str: string) => str.replace(/[.+?^=!:${}()|\[\]\\]/g, '\\$&');
-      const pathRegex = new RegExp('^' + path.split('*').map(escapeRegex).join('.*') + '$');
-      return pathRegex.test(parsed.pathname + parsed.search);
-    }
+    const result = await chrome.storage.local.get([SCRIPT_LOG_ENABLED_KEY]);
+    scriptLoggingEnabledCache = result[SCRIPT_LOG_ENABLED_KEY] === true;
   } catch {
-    // Fall back to wildcard glob matching
+    scriptLoggingEnabledCache = false;
   }
-
-  const escapeRegex = (str: string) => str.replace(/([.+?^=!:${}()|\[\]\/\\])/g, '\\$1');
-  const regexString = '^' + trimmed.split('*').map(escapeRegex).join('.*') + '$';
-  return new RegExp(regexString).test(url);
-}
-
-async function tabHasAuthorizedGMXhrScript(tabUrl: string): Promise<boolean> {
-  try {
-    const result = await chrome.storage.local.get(['user_scripts']);
-    const scripts: ScriptInfo[] = result.user_scripts || [];
-    return scripts.some((script) => {
-      if (!script.enabled) return false;
-      if (script.exclude && script.exclude.some((rule: string) => matchesRule(tabUrl, rule))) {
-        return false;
-      }
-      if (!script.match || !script.match.some((rule: string) => matchesRule(tabUrl, rule))) {
-        return false;
-      }
-      return scriptAllowsGMXhr(script.code);
-    });
-  } catch {
-    return false;
-  }
-}
-
-function sanitizeUserInput(input: string): string {
-  if (!input) return '';
-  return input
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '')
-    .trim()
-    .substring(0, MAX_INPUT_LENGTH);
-}
-
-function validateApiKey(apiKey: string): boolean {
-  if (!apiKey || typeof apiKey !== 'string') return false;
-  if (apiKey.trim().length < MIN_API_KEY_LENGTH) return false;
-  return true;
-}
-
-async function getStoredDeepSeekKey(): Promise<string> {
-  try {
-    const result = await chrome.storage.local.get(['deepseek_api_key']);
-    const encrypted = result.deepseek_api_key || (await chrome.storage.sync.get(['deepseek_api_key'])).deepseek_api_key || '';
-    if (encrypted) {
-      await getDeviceKeyForServiceWorker();
-      return await decryptText(encrypted);
-    }
-    return '';
-  } catch {
-    return '';
-  }
-}
-
-async function getStoredCustomAIConfig(): Promise<CustomAIConfig> {
-  try {
-    const localResult = await chrome.storage.local.get(['custom_ai_config']);
-    const syncResult = localResult.custom_ai_config ? localResult : await chrome.storage.sync.get(['custom_ai_config']);
-    const config = (syncResult.custom_ai_config || { apiUrl: '', apiKey: '', model: '' }) as CustomAIConfig;
-    if (config.apiKey) {
-      await getDeviceKeyForServiceWorker();
-      return {
-        ...config,
-        apiKey: await decryptText(config.apiKey)
-      };
-    }
-    return config;
-  } catch {
-    return { apiUrl: '', apiKey: '', model: '' };
-  }
-}
-
-async function getStoredAIProvider(): Promise<string> {
-  try {
-    const result = await chrome.storage.local.get(['ai_provider']);
-    return result.ai_provider || 'GOOGLE';
-  } catch {
-    return 'GOOGLE';
-  }
+  return scriptLoggingEnabledCache;
 }
 
 async function appendScriptLog(entry: Omit<StoredScriptLog, 'id'>): Promise<void> {
@@ -346,319 +350,26 @@ async function clearGenerationTask(): Promise<void> {
   }
 }
 
-function getTaskStatus(task: AIGenerationTask | null): AIGenerationStatus {
-  if (!task) {
-    return {
-      isGenerating: false,
-      scriptId: null,
-      scriptName: '',
-      progress: '',
-      generatedCode: ''
-    };
-  }
-  return {
-    isGenerating: task.status === 'generating',
-    scriptId: task.scriptId,
-    scriptName: task.scriptName,
-    progress: task.progress,
-    generatedCode: task.generatedCode || '',
-    error: task.error
-  };
-}
-
-async function callGeminiStream(
-  systemInstruction: string,
-  userContent: string,
-  onChunk: (text: string) => void,
-  signal: AbortSignal
-): Promise<void> {
-  const isHttpOrigin =
-    typeof location !== 'undefined' &&
-    (location.protocol === 'http:' || location.protocol === 'https:');
-
-  if (!isHttpOrigin) {
-    throw new Error('Gemini runs via the EdgeGenius server. Please open the web app or switch to DeepSeek / Custom provider in standalone extension mode.');
-  }
-
-  const response = await fetch('/api/gemini/stream', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      input: userContent,
-      systemInstruction
-    }),
-    signal
-  });
-
-  if (!response.ok) {
-    let message = `Gemini API Error: ${response.status} ${response.statusText}`;
-    try {
-      const errJson = await response.json();
-      if (errJson?.error) message = String(errJson.error);
-    } catch {
-      const errText = await response.text().catch(() => '');
-      if (errText) message = errText;
-    }
-    throw new Error(message);
-  }
-
-  const reader = response.body?.getReader();
-  if (!reader) {
-    throw new Error('No response body');
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = '';
-  let totalLength = 0;
-
-  while (true) {
-    if (signal.aborted) {
-      throw new Error('Aborted');
-    }
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    buffer += decoder.decode(value, { stream: true });
-    const lines = buffer.split(/\r?\n/);
-    buffer = lines.pop() ?? '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed.startsWith('data:')) continue;
-      const data = trimmed.slice(5).trim();
-      if (!data) continue;
-      if (data === '[DONE]') return;
-
-      let parsed: { text?: string; error?: string } | null = null;
-      try {
-        parsed = JSON.parse(data);
-      } catch {
-        continue;
-      }
-
-      if (parsed?.error) {
-        throw new Error(String(parsed.error));
-      }
-
-      const text = parsed?.text;
-      if (text) {
-        if (totalLength + text.length > MAX_RESPONSE_LENGTH) {
-          onChunk(text.substring(0, MAX_RESPONSE_LENGTH - totalLength));
-          return;
-        }
-        onChunk(text);
-        totalLength += text.length;
-      }
-    }
-  }
-}
-
-async function callOpenAICompatibleStream(
-  apiUrl: string,
-  apiKey: string,
-  model: string,
-  systemInstruction: string,
-  userContent: string,
-  onChunk: (text: string) => void,
-  signal: AbortSignal,
-  label: string
-): Promise<void> {
-  if (!isValidHttpUrl(apiUrl)) {
-    throw new Error(`${label} API URL must be http or https`);
-  }
-
-  const messages: Array<{ role: string; content: string }> = [];
-  if (systemInstruction) {
-    messages.push({ role: 'system', content: systemInstruction });
-  }
-  messages.push({ role: 'user', content: userContent });
-
-  const response = await fetch(apiUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: true,
-      max_tokens: MAX_OUTPUT_TOKENS
-    }),
-    signal
-  });
-
-  if (!response.ok) {
-    const errText = await response.text();
-    throw new Error(`${label} API Error: ${response.status} ${response.statusText} - ${errText}`);
-  }
-
-  const reader = response.body?.getReader();
-  const decoder = new TextDecoder();
-  if (!reader) {
-    throw new Error('No response body');
-  }
-
-  let totalLength = 0;
-  while (true) {
-    if (signal.aborted) {
-      throw new Error('Aborted');
-    }
-    const { done, value } = await reader.read();
-    if (done) break;
-
-    const chunk = decoder.decode(value, { stream: true });
-    const lines = chunk.split('\n');
-
-    for (const line of lines) {
-      if (line.startsWith('data: ')) {
-        const data = line.slice(6);
-        if (data === '[DONE]') return;
-
-        try {
-          const json = JSON.parse(data);
-          const content = json.choices?.[0]?.delta?.content;
-          if (content) {
-            if (totalLength + content.length > MAX_RESPONSE_LENGTH) {
-              onChunk(content.substring(0, MAX_RESPONSE_LENGTH - totalLength));
-              break;
-            }
-            onChunk(content);
-            totalLength += content.length;
-          }
-        } catch {
-          // Ignore malformed stream chunk
-        }
-      }
-    }
-  }
-}
-
 async function executeAIGeneration(task: AIGenerationTask): Promise<void> {
-  const provider = await getStoredAIProvider();
-
-  let apiKey = '';
-  let customConfig: CustomAIConfig | null = null;
-  if (provider === 'CUSTOM') {
-    customConfig = await getStoredCustomAIConfig();
-    apiKey = customConfig.apiKey;
-    if (!customConfig.apiUrl || !isValidHttpUrl(customConfig.apiUrl.trim())) {
-      throw new Error('Invalid custom API URL');
-    }
-    if (!validateApiKey(apiKey)) {
-      throw new Error('MISSING_API_KEY');
-    }
-  } else if (provider !== 'GOOGLE') {
-    apiKey = await getStoredDeepSeekKey();
-    if (!validateApiKey(apiKey)) {
-      throw new Error('MISSING_API_KEY');
-    }
-  }
-
-  const sanitizedRequirement = sanitizeUserInput(task.requirement);
-  if (!sanitizedRequirement) {
-    throw new Error('Invalid requirement');
-  }
-
-  let systemPrompt = `你是一位精通 UserScript (Tampermonkey/Violentmonkey) 的 JavaScript 开发专家。
-    你的任务是根据用户的需求编写完整、有效的 UserScript。
-
-    关键规则：
-    1. **元数据**：必须以 // ==UserScript== 代码块开头。
-       - 必须设置 @namespace 为 'https://www.acgline.org/'
-       - 如果脚本需要发送网络请求，必须添加 @grant GM_xmlhttpRequest
-    2. **语言**：**所有的注释和 @description 元数据必须使用中文。**
-    3. **纯代码**：仅返回有效的 JavaScript 代码。不要使用 markdown 代码块 (\`\`\`)。
-    4. **网络请求 (重要)**：
-       - **绝对禁止**使用 fetch() 或 XMLHttpRequest 进行跨域请求，会被 CORS 策略阻止。
-       - 必须使用 GM_xmlhttpRequest 进行所有外部网络请求。
-       - 如需 Promise 版本，使用 GM.xmlHttpRequest(details) 返回 Promise。
-    5. **健壮性**：
-       - 现代网站 (SPA, React, Vue) 内容加载是异步的。
-       - **绝对不要**假设元素在 'document-end' 时立即存在。
-       - 必须使用 'MutationObserver' 或 'setInterval' 等待元素出现后再操作。
-       - 始终将逻辑包裹在 try-catch 块中，防止页面崩溃。
-    6. **安全性**：将代码包裹在 IIFE (立即调用函数表达式) 中，避免污染全局命名空间。
-    `;
-
-  if (task.contextUrl) {
-    systemPrompt += `\n
-    上下文感知：
-    用户正在浏览：${sanitizeUserInput(task.contextUrl)}
-    - 设置 @match 以匹配此域名 (例如 *://example.com/*)。
-    - 针对此网站的结构编写逻辑。
-    `;
-  } else {
-    systemPrompt += `\n根据需求包含智能的 @match 规则。`;
-  }
-
-  let userContent = sanitizedRequirement;
-
-  if (task.currentCode) {
-    systemPrompt = `你是一位 UserScript 开发专家。
-    你的任务是修改现有的 UserScript 以满足新的需求，同时严格保留现有功能。
-
-    更新模式的关键规则：
-    1. **禁止回退 (最重要)**：除非与新需求直接冲突，否则**绝对不要**删除或破坏现有的逻辑。
-    2. **增量式方法**：优先添加新函数、变量或事件监听器，而不是重写整个脚本结构。
-    3. **命名空间完整性**：确保 @namespace 保持为 'https://www.acgline.org/'。
-    4. **元数据保留**：除非明确要求更改，否则保留现有的 @name, @match 和其他元数据。
-       - 如果新增网络请求功能，确保添加 @grant GM_xmlhttpRequest
-    5. **完整输出**：返回**完整的**更新后脚本代码，而不仅仅是修改部分。
-    6. **格式**：仅返回有效的 JavaScript。不要使用 markdown 代码块 (\`\`\`)。
-    7. **语言**：**代码中的所有注释和解释必须使用中文。**
-    8. **网络请求**：
-       - **绝对禁止**使用 fetch() 或 XMLHttpRequest 进行跨域请求。
-       - 必须使用 GM_xmlhttpRequest 进行外部网络请求。
-    9. **健壮性**：确保新旧逻辑都能优雅地处理动态 DOM 加载 (SPA)。
-    10. **版本控制**：根据语义化版本控制自动增加元数据块中的 @version 号。
-    `;
-
-    if (task.contextUrl) {
-      systemPrompt += `\n上下文 URL: ${sanitizeUserInput(task.contextUrl)}`;
-    }
-
-    userContent = `原始代码：\n${task.currentCode}\n\n新需求：\n${sanitizedRequirement}\n\n指令：\n将新需求应用于原始代码，且不丢失现有功能。适当更新 @version。返回完整的更新后代码。`;
-  }
+  const credentials = await resolveProviderCredentials();
 
   if (!abortController) {
     abortController = new AbortController();
   }
-  const signal = abortController.signal;
 
-  const onChunk = (text: string) => {
-    if (currentTask) {
-      currentTask.generatedCode += text;
-      currentTask.progress = `AI 正在生成... (${currentTask.generatedCode.split('\n').length} 行)`;
-      scheduleSaveGenerationTask(currentTask);
+  await runScriptGeneration({
+    requirement: task.requirement,
+    currentCode: task.currentCode,
+    contextUrl: task.contextUrl,
+    credentials,
+    signal: abortController.signal,
+    onChunk: (text: string) => {
+      if (currentTask) {
+        appendTaskChunk(currentTask, text);
+        scheduleSaveGenerationTask(currentTask);
+      }
     }
-  };
-
-  if (provider === 'GOOGLE') {
-    await callGeminiStream(systemPrompt, userContent, onChunk, signal);
-  } else if (provider === 'CUSTOM' && customConfig) {
-    await callOpenAICompatibleStream(
-      customConfig.apiUrl.trim(),
-      customConfig.apiKey,
-      customConfig.model || 'gpt-3.5-turbo',
-      systemPrompt,
-      userContent,
-      onChunk,
-      signal,
-      'Custom'
-    );
-  } else {
-    await callOpenAICompatibleStream(
-      'https://api.deepseek.com/chat/completions',
-      apiKey,
-      'deepseek-chat',
-      systemPrompt,
-      userContent,
-      onChunk,
-      signal,
-      'DeepSeek'
-    );
-  }
+  });
 }
 
 async function startAIGeneration(
@@ -669,45 +380,36 @@ async function startAIGeneration(
   contextUrl?: string
 ): Promise<AIGenerationStatus> {
   if (currentTask && currentTask.status === 'generating') {
-    return getTaskStatus(currentTask);
+    return toGenerationStatus(currentTask);
   }
 
   abortController = new AbortController();
 
-  currentTask = {
-    id: Date.now().toString() + Math.random().toString(36).substring(2, 9),
-    status: 'generating',
+  currentTask = createGenerationTask({
     scriptId,
     scriptName,
-    progress: 'AI 正在生成...',
-    generatedCode: '',
-    startTime: Date.now(),
     requirement,
     currentCode,
     contextUrl
-  };
+  });
 
   await saveGenerationTask(currentTask);
 
   executeAIGeneration(currentTask)
     .then(async () => {
       if (currentTask) {
-        currentTask.generatedCode = stripMarkdownCodeFences(currentTask.generatedCode);
-        currentTask.status = 'completed';
-        currentTask.progress = '生成完成';
+        markTaskCompleted(currentTask);
         await saveGenerationTask(currentTask);
       }
     })
     .catch(async (error) => {
       if (currentTask) {
-        currentTask.status = 'error';
-        currentTask.error = error instanceof Error ? (error.message === 'MISSING_API_KEY' ? 'MISSING_API_KEY' : error.message) : String(error);
-        currentTask.progress = '生成失败';
+        markTaskFailed(currentTask, error);
         await saveGenerationTask(currentTask);
       }
     });
 
-  return getTaskStatus(currentTask);
+  return toGenerationStatus(currentTask);
 }
 
 function cancelAIGeneration(): AIGenerationStatus {
@@ -717,214 +419,36 @@ function cancelAIGeneration(): AIGenerationStatus {
   }
 
   if (currentTask) {
-    currentTask.status = 'error';
-    currentTask.error = '用户取消';
-    currentTask.progress = '已取消';
+    markTaskCancelled(currentTask);
     saveGenerationTask(currentTask);
   }
 
-  return getTaskStatus(currentTask);
+  return toGenerationStatus(currentTask);
 }
 
 async function getAIGenerationStatus(): Promise<AIGenerationStatus> {
   if (!currentTask) {
     currentTask = await loadGenerationTask();
 
-    if (currentTask && currentTask.status === 'generating') {
-      const elapsed = Date.now() - currentTask.startTime;
-      if (elapsed > REQUEST_TIMEOUT + 30000) {
-        currentTask.status = 'error';
-        currentTask.error = '生成超时';
-        await saveGenerationTask(currentTask);
-      }
+    if (currentTask && markTaskTimedOut(currentTask, AI_TASK_STALE_TIMEOUT)) {
+      await saveGenerationTask(currentTask);
     }
   }
 
-  return getTaskStatus(currentTask);
+  return toGenerationStatus(currentTask);
 }
 
 async function completeAIGeneration(): Promise<AIGenerationStatus> {
   const status = await getAIGenerationStatus();
 
   if (currentTask && (currentTask.status === 'completed' || currentTask.status === 'error')) {
-    const finalStatus = getTaskStatus(currentTask);
+    const finalStatus = toGenerationStatus(currentTask);
     currentTask = null;
     await clearGenerationTask();
     return finalStatus;
   }
 
   return status;
-}
-
-function buildWrappedUserScript(script: ScriptInfo): string {
-  const safeName = sanitizeScriptName(script.name);
-  const safeId = script.id.replace(/[^a-zA-Z0-9_-]/g, '_');
-  const logPrefix = `[GM:${safeName}]`;
-  const gmInfoJson = JSON.stringify({
-    script: {
-      name: safeName,
-      version: script.version || '0.1',
-      description: script.description || ''
-    }
-  });
-  const storagePrefixJson = JSON.stringify(`GM_${safeId}_`);
-  const logPrefixJson = JSON.stringify(logPrefix);
-  const scriptIdJson = JSON.stringify(script.id);
-  const scriptNameJson = JSON.stringify(safeName);
-
-  return `
-(function() {
-  'use strict';
-  const GM_XHR_REQUEST = ${JSON.stringify(GM_XHR_REQUEST)};
-  const GM_XHR_RESPONSE = ${JSON.stringify(GM_XHR_RESPONSE)};
-  const SCRIPT_LOG_EVENT = ${JSON.stringify(SCRIPT_LOG_EVENT)};
-  const GM_info = ${gmInfoJson};
-  const storagePrefix = ${storagePrefixJson};
-  const logPrefix = ${logPrefixJson};
-  const scriptId = ${scriptIdJson};
-  const scriptName = ${scriptNameJson};
-  const targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : '*';
-
-  const emitLog = (level, args) => {
-    try {
-      const message = Array.from(args).map((a) => {
-        if (typeof a === 'string') return a;
-        if (a instanceof Error) return a.name + ': ' + a.message;
-        try { return JSON.stringify(a); } catch { return String(a); }
-      }).join(' ');
-      window.postMessage({
-        type: SCRIPT_LOG_EVENT,
-        scriptId,
-        scriptName,
-        level,
-        message,
-        url: window.location.href
-      }, targetOrigin);
-    } catch {}
-  };
-
-  const GM_log = function() {
-    console.log(logPrefix, ...arguments);
-    emitLog('log', arguments);
-  };
-
-  const GM_setValue = (key, value) => {
-    try {
-      localStorage.setItem(storagePrefix + key, JSON.stringify(value));
-    } catch (e) {
-      console.error(logPrefix, 'GM_setValue failed', e);
-    }
-  };
-
-  const GM_getValue = (key, def) => {
-    try {
-      const raw = localStorage.getItem(storagePrefix + key);
-      if (raw === null) return def;
-      try { return JSON.parse(raw); } catch { return raw; }
-    } catch {
-      return def;
-    }
-  };
-
-  const GM_xmlhttpRequest = (details) => {
-    const requestId = 'gm_xhr_' + Math.random().toString(36).slice(2) + Date.now().toString(36);
-    const timeout = details.timeout || 60000;
-    let timeoutId = null;
-    let isCompleted = false;
-
-    const cleanup = () => {
-      if (timeoutId) {
-        clearTimeout(timeoutId);
-        timeoutId = null;
-      }
-      window.removeEventListener('message', handler);
-    };
-
-    timeoutId = setTimeout(() => {
-      if (isCompleted) return;
-      isCompleted = true;
-      cleanup();
-      if (details.onerror) {
-        details.onerror({ error: 'Request timeout after ' + (timeout / 1000) + 's', status: 0, statusText: 'Timeout' });
-      }
-    }, timeout);
-
-    const handler = (event) => {
-      if (event.source !== window) return;
-      if (window.location.origin !== 'null' && event.origin !== window.location.origin) return;
-      if (!event.data || event.data.type !== GM_XHR_RESPONSE) return;
-      const { requestId: respId, error, ...response } = event.data;
-      if (respId !== requestId || isCompleted) return;
-      isCompleted = true;
-      cleanup();
-
-      if (error) {
-        if (details.onerror) {
-          details.onerror({ error, status: response.status || 0, statusText: response.statusText || 'Error' });
-        }
-      } else if (details.onload) {
-        let respValue = response.responseText;
-        if (details.binary && response.responseBase64) {
-          try {
-            const binaryStr = atob(response.responseBase64);
-            const bytes = new Uint8Array(binaryStr.length);
-            for (let i = 0; i < binaryStr.length; i++) {
-              bytes[i] = binaryStr.charCodeAt(i);
-            }
-            respValue = bytes.buffer;
-          } catch {}
-        }
-        details.onload({
-          finalUrl: response.finalUrl,
-          readyState: 4,
-          status: response.status,
-          statusText: response.statusText,
-          responseHeaders: response.responseHeaders,
-          responseText: response.responseText,
-          response: respValue,
-          context: details.context
-        });
-      }
-    };
-
-    window.addEventListener('message', handler);
-    window.postMessage({
-      type: GM_XHR_REQUEST,
-      requestId,
-      method: details.method,
-      url: details.url,
-      headers: details.headers,
-      data: details.data,
-      binary: Boolean(details.binary)
-    }, targetOrigin);
-
-    return {
-      abort: () => {
-        if (isCompleted) return;
-        isCompleted = true;
-        cleanup();
-      }
-    };
-  };
-
-  const GM = {
-    info: GM_info,
-    log: GM_log,
-    setValue: async (k, v) => GM_setValue(k, v),
-    getValue: async (k, d) => GM_getValue(k, d),
-    xmlHttpRequest: (details) => new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({ ...details, onload: resolve, onerror: reject });
-    })
-  };
-
-  try {
-    ${script.code}
-  } catch (e) {
-    console.error(${JSON.stringify(`${logPrefix} Runtime Error:`)}, e);
-    emitLog('error', [e instanceof Error ? e.message : String(e)]);
-  }
-})();
-`;
 }
 
 function arrayBufferToBase64(buffer: ArrayBuffer): string {
@@ -944,70 +468,187 @@ function toChromeRunAt(runAt?: ScriptInfo['runAt']): 'document_start' | 'documen
   return 'document_idle';
 }
 
-function normalizeMatchPatternForUserScripts(rule: string): string {
-  const trimmed = rule.trim();
-  if (trimmed === '<all_urls>' || trimmed === '*') return '<all_urls>';
-  return trimmed;
+type UserScriptRegistration = Parameters<UserScriptsApi['register']>[0][number];
+
+const registrationQueue = createSerialQueue();
+
+/** userScripts 注册 id 与本地脚本 id 的稳定映射 */
+function toRegistrationId(scriptId: string): string {
+  return `eg_${scriptId.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
 }
 
-async function syncUserScriptsApi(): Promise<boolean> {
+/**
+ * 注册签名持久化在 chrome.storage.session：
+ * SW 冷启动后能恢复，不再因为内存丢失而全量重来；也保证已注册代码里的 token 仍然有效。
+ */
+async function loadRegistrationSignatures(): Promise<Record<string, string>> {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return {};
+    const data = await chrome.storage.session.get([REGISTRATION_SIGNATURES_KEY]);
+    const stored = data[REGISTRATION_SIGNATURES_KEY];
+    return stored && typeof stored === 'object' ? (stored as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+async function saveRegistrationSignatures(signatures: Record<string, string>): Promise<void> {
+  try {
+    if (typeof chrome === 'undefined' || !chrome.storage?.session) return;
+    await chrome.storage.session.set({ [REGISTRATION_SIGNATURES_KEY]: signatures });
+  } catch {
+    // 忽略 session storage 写入失败，下次会按未知签名重新注册
+  }
+}
+
+/**
+ * 回退开关：置为 true 时退回旧的全量 unregister + register 路径，
+ * 注册出问题时可在扩展的 storage 里临时切回。
+ */
+async function isLegacyFullRegistrationEnabled(): Promise<boolean> {
+  try {
+    const result = await chrome.storage.local.get([REGISTRATION_STRATEGY_KEY]);
+    return result[REGISTRATION_STRATEGY_KEY] === true;
+  } catch {
+    return false;
+  }
+}
+
+async function buildUserScriptRegistration(script: ScriptInfo): Promise<UserScriptRegistration | null> {
+  const config = resolveCompatConfig(script);
+  const patterns = buildRegistrationPatterns(config);
+  if (patterns.matches.length === 0) return null;
+
+  const token = await getOrCreateInstanceToken(script.id);
+  const assets = await loadRuntimeAssets(config.require, config.resources);
+  if (assets.warnings.length > 0) {
+    console.warn(`[EdgeGenius] Script "${script.name}" asset warnings:`, assets.warnings);
+  }
+
+  return {
+    id: toRegistrationId(script.id),
+    matches: patterns.matches,
+    ...(patterns.excludeMatches.length > 0 ? { excludeMatches: patterns.excludeMatches } : {}),
+    js: [{
+      code: buildWrappedUserScript(script, {
+        token,
+        requires: assets.requires,
+        resources: assets.resources,
+        appVersion: APP_CONFIG.APP_VERSION
+      })
+    }],
+    runAt: toChromeRunAt(config.runAt),
+    world: 'USER_SCRIPT' as const
+  };
+}
+
+/**
+ * 注册入口：所有调用都经过串行队列，避免并发 unregister 把刚注册的批次删掉。
+ */
+function syncUserScriptsApi(force: boolean = false): Promise<boolean> {
+  return registrationQueue(() => syncUserScriptsApiOnce(force));
+}
+
+async function syncUserScriptsApiOnce(force: boolean): Promise<boolean> {
   const userScriptsApi = getUserScriptsApi();
   if (!userScriptsApi) return false;
 
   try {
+    const scripts = (await getStoredScripts()).filter((script) => script.enabled);
+    const desired = scripts.map((script) => ({
+      id: toRegistrationId(script.id),
+      signature: computeScriptRegistrationSignature(script),
+      script
+    }));
+
     const existing = await userScriptsApi.getScripts().catch(() => []);
-    if (existing.length > 0) {
-      await userScriptsApi.unregister({ ids: existing.map((s) => s.id) });
+    const knownSignatures = await loadRegistrationSignatures();
+    const strategy = (await isLegacyFullRegistrationEnabled()) ? 'full' : 'diff';
+
+    const plan = planRegistration({
+      desired: desired.map((item) => ({ id: item.id, signature: item.signature })),
+      existingIds: existing.map((item) => item.id),
+      knownSignatures,
+      strategy,
+      force
+    });
+
+    if (plan.mode === 'skip') return true;
+
+    if (plan.toUnregister.length > 0) {
+      await userScriptsApi.unregister({ ids: plan.toUnregister });
     }
 
-    const result = await chrome.storage.local.get(['user_scripts']);
-    const scripts: ScriptInfo[] = (result.user_scripts || []).filter((s: ScriptInfo) => s.enabled);
-    if (scripts.length === 0) return true;
-
-    const registrations = scripts
-      .map((script) => {
-        const matches = (script.match && script.match.length > 0 ? script.match : ['<all_urls>'])
-          .map(normalizeMatchPatternForUserScripts)
-          .filter(Boolean);
-        const excludeMatches = (script.exclude || [])
-          .map(normalizeMatchPatternForUserScripts)
-          .filter(Boolean);
-
-        return {
-          id: `eg_${script.id.replace(/[^a-zA-Z0-9_-]/g, '_')}`,
-          matches,
-          ...(excludeMatches.length > 0 ? { excludeMatches } : {}),
-          js: [{ code: buildWrappedUserScript(script) }],
-          runAt: toChromeRunAt(script.runAt),
-          world: 'USER_SCRIPT' as const
-        };
-      })
-      .filter((r) => r.matches.length > 0);
-
-    if (registrations.length > 0) {
-      await userScriptsApi.register(registrations);
+    const nextSignatures: Record<string, string> = { ...knownSignatures };
+    for (const id of plan.toUnregister) {
+      delete nextSignatures[id];
     }
-    return true;
+
+    const desiredById = new Map(desired.map((item) => [item.id, item]));
+    let registered = 0;
+
+    // 先尝试批量注册；失败时逐个重试，避免一个脚本拖垮整批
+    const pending: UserScriptRegistration[] = [];
+    const pendingIds: string[] = [];
+    for (const id of plan.toRegister) {
+      const target = desiredById.get(id);
+      if (!target) continue;
+      const registration = await buildUserScriptRegistration(target.script);
+      if (!registration) {
+        delete nextSignatures[id];
+        continue;
+      }
+      pending.push(registration);
+      pendingIds.push(id);
+    }
+
+    if (pending.length > 0) {
+      try {
+        await userScriptsApi.register(pending);
+        registered = pending.length;
+        pendingIds.forEach((id) => {
+          nextSignatures[id] = desiredById.get(id)?.signature || '';
+        });
+      } catch (batchError) {
+        console.warn('[EdgeGenius] Batch userScripts registration failed, retrying one by one:', batchError);
+        for (let index = 0; index < pending.length; index += 1) {
+          const registration = pending[index];
+          const id = pendingIds[index];
+          try {
+            await userScriptsApi.register([registration]);
+            nextSignatures[id] = desiredById.get(id)?.signature || '';
+            registered += 1;
+          } catch (error) {
+            delete nextSignatures[id];
+            console.warn(`[EdgeGenius] Failed to register user script ${registration.id}:`, error);
+          }
+        }
+      }
+    }
+
+    // 只保留当前应有的签名，避免残留
+    const desiredIds = new Set(desired.map((item) => item.id));
+    for (const key of Object.keys(nextSignatures)) {
+      if (!desiredIds.has(key)) delete nextSignatures[key];
+    }
+    await saveRegistrationSignatures(nextSignatures);
+
+    // 全部注册失败时返回 false，让调用方回退到 executeScript 注入
+    const alreadyRegistered = desired.length - plan.toRegister.length;
+    return desired.length === 0 || registered + alreadyRegistered > 0;
   } catch (e) {
     console.warn('[EdgeGenius] chrome.userScripts unavailable, falling back to executeScript:', e);
     return false;
   }
 }
 
-async function checkAndInjectScripts(tabId: number, url: string, phase: 'loading' | 'complete' | 'spa') {
+async function checkAndInjectScripts(tabId: number, url: string, phase: InjectionPhase) {
   try {
-    const result = await chrome.storage.local.get(['user_scripts']);
-    const scripts: ScriptInfo[] = result.user_scripts || [];
+    const scripts = await getStoredScripts();
 
     const matchedScripts = scripts.filter((script) => {
       if (!script.enabled) return false;
-      if (script.exclude && script.exclude.some((rule: string) => matchesRule(url, rule))) {
-        return false;
-      }
-      if (script.match && script.match.some((rule: string) => matchesRule(url, rule))) {
-        return true;
-      }
-      return false;
+      return scriptMatchesUrl(url, resolveCompatConfig(script));
     });
 
     tabScriptCounts[tabId] = matchedScripts.length;
@@ -1016,55 +657,262 @@ async function checkAndInjectScripts(tabId: number, url: string, phase: 'loading
 
     // Prefer native chrome.userScripts (bypasses strict CSP, supports exact runAt)
     const userScriptsActive = await syncUserScriptsApi();
-    if (userScriptsActive && phase !== 'spa') {
+    const decision = decideFallbackInjection(userScriptsActive, phase);
+    if (!decision.useFallback) {
+      if (decision.reason === 'native-active-spa') {
+        console.info(
+          '[EdgeGenius] chrome.userScripts is active; skipping inline fallback re-injection for SPA navigation:',
+          url
+        );
+      }
       return;
+    }
+
+    if (decision.reason === 'native-unavailable' && phase !== 'loading') {
+      console.info(
+        `[EdgeGenius] chrome.userScripts unavailable; using executeScript fallback injection (phase: ${phase}). Enable "Allow User Scripts" to avoid page CSP restrictions.`
+      );
     }
 
     if (!tabInjectedScripts[tabId]) {
       tabInjectedScripts[tabId] = new Set();
     }
 
-    for (const script of matchedScripts) {
-      const runAt = script.runAt || 'document-idle';
-      if (phase === 'loading' && runAt !== 'document-start') continue;
-      const injectKey = `${script.id}@${url}`;
-      if (tabInjectedScripts[tabId].has(injectKey)) continue;
-      tabInjectedScripts[tabId].add(injectKey);
-      injectScriptFallback(tabId, script, runAt === 'document-start');
+    // 同一文档内按脚本 id 去重（不再用 scriptId@url，避免 SPA 换 URL 后重复注入）
+    const candidates = matchedScripts.map((script) => ({
+      script,
+      config: resolveCompatConfig(script)
+    }));
+    const injectionPlan = planFallbackInjection(
+      candidates.map((item) => ({ id: item.script.id, runAt: item.config.runAt })),
+      phase,
+      tabInjectedScripts[tabId]
+    );
+    tabInjectedScripts[tabId] = new Set(injectionPlan.injectedIds);
+
+    for (const candidate of injectionPlan.toInject) {
+      const target = candidates.find((item) => item.script.id === candidate.id);
+      if (!target) continue;
+      void injectScriptFallback(tabId, target.script, target.config);
     }
   } catch (e) {
     console.error('[EdgeGenius] Injection failed:', e);
   }
 }
 
-function injectScriptFallback(tabId: number, script: ScriptInfo, injectImmediately: boolean) {
+async function injectScriptFallback(tabId: number, script: ScriptInfo, config: ScriptCompatConfig) {
   const sanitizedName = sanitizeScriptName(script.name);
-  const wrappedCode = buildWrappedUserScript(script);
+  const injectImmediately = config.runAt === 'document-start';
 
-  chrome.scripting.executeScript({
-    target: { tabId },
-    injectImmediately,
-    world: 'MAIN',
-    func: (code: string, name: string) => {
-      try {
-        const scriptEl = document.createElement('script');
-        scriptEl.textContent = code;
-        (document.head || document.documentElement).appendChild(scriptEl);
-        scriptEl.remove();
-      } catch (e) {
-        console.error(`[GM:${name}] Injection failed (may be blocked by page CSP; enable User Scripts permission in edge://extensions):`, e);
-      }
-    },
-    args: [wrappedCode, sanitizedName]
-  }).catch((err) => {
+  try {
+    const token = await getOrCreateTabToken(script.id, tabId);
+    const assets = await loadRuntimeAssets(config.require, config.resources);
+    const wrappedCode = buildWrappedUserScript(script, {
+      token,
+      requires: assets.requires,
+      resources: assets.resources,
+      appVersion: APP_CONFIG.APP_VERSION
+    });
+
+    await chrome.scripting.executeScript({
+      target: { tabId },
+      injectImmediately,
+      world: 'MAIN',
+      func: (code: string, name: string) => {
+        try {
+          const scriptEl = document.createElement('script');
+          scriptEl.textContent = code;
+          (document.head || document.documentElement).appendChild(scriptEl);
+          scriptEl.remove();
+        } catch (e) {
+          console.error(`[GM:${name}] Injection failed (may be blocked by page CSP; enable User Scripts permission in edge://extensions):`, e);
+        }
+      },
+      args: [wrappedCode, sanitizedName]
+    });
+  } catch (err) {
     console.error(`[EdgeGenius] Failed to inject script ${sanitizedName}:`, err);
-  });
+  }
+}
+
+interface GmXhrAuthorization {
+  ok: boolean;
+  error?: string;
+  statusText?: string;
+}
+
+/**
+ * GM_xmlhttpRequest 的授权判定：
+ * token（脚本实例凭据）→ 一次性 nonce → 脚本启用且匹配当前页面
+ * → @grant GM_xmlhttpRequest → @connect 目标域白名单。
+ */
+async function authorizeGmXhrRequest(
+  payload: GMXhrPayload,
+  sender: chrome.runtime.MessageSender
+): Promise<GmXhrAuthorization> {
+  const senderTabUrl = sender.tab?.url;
+  const senderTabId = sender.tab?.id;
+
+  if (!senderTabUrl || !isValidUrl(senderTabUrl)) {
+    return { ok: false, error: 'Unauthorized sender', statusText: 'Forbidden' };
+  }
+
+  if (!payload.url || !isValidHttpUrl(payload.url)) {
+    return { ok: false, error: `Invalid URL: ${payload.url}`, statusText: 'Invalid URL' };
+  }
+
+  if (!payload.scriptId || !isValidGmToken(payload.token) || !isValidGmNonce(payload.nonce)) {
+    return { ok: false, error: 'Missing script instance credentials', statusText: 'Forbidden' };
+  }
+
+  await ensureGmTokensLoaded();
+  if (!gmGuard.verify(payload.scriptId, payload.token, senderTabId)) {
+    return { ok: false, error: 'Invalid or expired script instance token', statusText: 'Forbidden' };
+  }
+  if (!gmGuard.consumeNonce(payload.scriptId, payload.nonce)) {
+    return { ok: false, error: 'Replayed request nonce', statusText: 'Forbidden' };
+  }
+
+  const scripts = await getStoredScripts();
+  const script = scripts.find((item) => item.id === payload.scriptId);
+  if (!script || !script.enabled) {
+    return { ok: false, error: 'Script not installed or disabled', statusText: 'Forbidden' };
+  }
+
+  const config = resolveCompatConfig(script);
+  if (!scriptMatchesUrl(senderTabUrl, config)) {
+    return { ok: false, error: 'Script does not match the current page', statusText: 'Forbidden' };
+  }
+  if (!grantsGMXmlHttpRequest(config.grant)) {
+    return { ok: false, error: 'Script does not grant GM_xmlhttpRequest', statusText: 'Forbidden' };
+  }
+  if (!isConnectAllowed(config.connect, payload.url, senderTabUrl)) {
+    return { ok: false, error: 'Target domain is not allowed by @connect', statusText: 'Forbidden' };
+  }
+
+  return { ok: true };
+}
+
+const GM_XHR_RESPONSE_TOO_LARGE = 'Response Too Large';
+
+async function handleGmXhrRequest(
+  payload: GMXhrPayload,
+  sender: chrome.runtime.MessageSender
+): Promise<Record<string, unknown>> {
+  const nonce = payload.nonce;
+  const authorization = await authorizeGmXhrRequest(payload, sender);
+  if (!authorization.ok) {
+    return {
+      nonce,
+      error: authorization.error,
+      status: 0,
+      statusText: authorization.statusText || 'Forbidden'
+    };
+  }
+
+  const requestId = payload.requestId || `anon_${Date.now()}`;
+  const requestedTimeout = Number(payload.timeout);
+  const timeout = Number.isFinite(requestedTimeout) && requestedTimeout > 0
+    ? Math.min(Math.max(requestedTimeout, 1000), GM_XHR_TIMEOUT_MAX)
+    : GM_XHR_TIMEOUT;
+
+  const controller = new AbortController();
+  const entry = { scriptId: payload.scriptId as string, controller, abortedByUser: false };
+  gmXhrControllers.set(requestId, entry);
+  const timeoutId = setTimeout(() => controller.abort(), timeout);
+  const method = (payload.method || 'GET').toUpperCase();
+
+  try {
+    const response = await fetch(payload.url, {
+      method,
+      headers: payload.headers,
+      body: ['GET', 'HEAD'].includes(method) ? undefined : payload.data,
+      credentials: 'omit',
+      redirect: 'follow',
+      signal: controller.signal
+    });
+
+    const contentLength = Number(response.headers.get('content-length') || '0');
+    if (contentLength > GM_XHR_MAX_RESPONSE_BYTES) {
+      return { nonce, error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
+    }
+
+    const responseHeaders = Array.from(response.headers.entries())
+      .map(([key, value]) => `${key}: ${value}`)
+      .join('\r\n');
+
+    if (payload.binary) {
+      const buffer = await response.arrayBuffer();
+      if (buffer.byteLength > GM_XHR_MAX_RESPONSE_BYTES) {
+        return { nonce, error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
+      }
+      return {
+        nonce,
+        status: response.status,
+        statusText: response.statusText,
+        responseHeaders,
+        responseText: '',
+        responseBase64: arrayBufferToBase64(buffer),
+        finalUrl: response.url
+      };
+    }
+
+    const text = await response.text();
+    if (text.length > GM_XHR_MAX_RESPONSE_BYTES) {
+      return { nonce, error: 'Response too large', status: 0, statusText: GM_XHR_RESPONSE_TOO_LARGE };
+    }
+
+    return {
+      nonce,
+      status: response.status,
+      statusText: response.statusText,
+      responseHeaders,
+      responseText: text,
+      finalUrl: response.url
+    };
+  } catch (error) {
+    if (entry.abortedByUser) {
+      return { nonce, status: 0, statusText: 'Abort', error: 'Aborted' };
+    }
+    const timedOut = controller.signal.aborted;
+    return {
+      nonce,
+      status: 0,
+      statusText: timedOut ? 'Timeout' : 'Network Error',
+      timedOut,
+      error: timedOut
+        ? `Request timeout after ${timeout / 1000}s`
+        : (error instanceof Error ? error.message : 'Unknown error')
+    };
+  } finally {
+    clearTimeout(timeoutId);
+    gmXhrControllers.delete(requestId);
+  }
+}
+
+async function handleGmXhrAbort(
+  payload: { requestId?: string; scriptId?: string; token?: string },
+  sender: chrome.runtime.MessageSender
+): Promise<void> {
+  if (!payload.requestId || !payload.scriptId || !isValidGmToken(payload.token)) return;
+
+  await ensureGmTokensLoaded();
+  if (!gmGuard.verify(payload.scriptId, payload.token, sender.tab?.id)) return;
+
+  const entry = gmXhrControllers.get(payload.requestId);
+  if (!entry || entry.scriptId !== payload.scriptId) return;
+  entry.abortedByUser = true;
+  entry.controller.abort();
 }
 
 if (typeof chrome !== 'undefined' && chrome.tabs) {
   chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName === 'local' && changes.user_scripts) {
+    if (areaName !== 'local') return;
+    if (changes.user_scripts) {
       syncUserScriptsApi().catch(() => {});
+    }
+    if (changes[SCRIPT_LOG_ENABLED_KEY]) {
+      scriptLoggingEnabledCache = null;
     }
   });
 
@@ -1114,133 +962,43 @@ if (typeof chrome !== 'undefined' && chrome.tabs) {
         url?: string;
       };
       if (payload?.scriptId && payload?.message) {
-        appendScriptLog({
-          scriptId: payload.scriptId,
-          scriptName: payload.scriptName || 'Unknown',
-          level: payload.level || 'log',
-          message: payload.message,
-          url: payload.url || sender.tab?.url,
-          timestamp: Date.now()
+        void isScriptLoggingEnabled().then((enabled) => {
+          if (!enabled) return;
+          return appendScriptLog({
+            scriptId: payload.scriptId,
+            scriptName: payload.scriptName || 'Unknown',
+            level: payload.level || 'log',
+            message: payload.message,
+            url: payload.url || sender.tab?.url,
+            timestamp: Date.now()
+          });
         });
       }
       sendResponse({ ok: true });
       return true;
     }
 
+    if (message.type === 'GM_XHR_ABORT') {
+      const payload = message.payload as { requestId?: string; scriptId?: string; token?: string };
+      void handleGmXhrAbort(payload, sender);
+      sendResponse({ ok: true });
+      return true;
+    }
+
     if (message.type === 'GM_XHR') {
-      const { method, url, headers, data, binary } = message.payload as XHRPayload;
-      const senderTabUrl = sender.tab?.url;
-
-      if (!senderTabUrl || !isValidUrl(senderTabUrl)) {
-        sendResponse({ error: 'Unauthorized sender', status: 0, statusText: 'Forbidden' });
-        return true;
-      }
-
-      if (!url || !isValidHttpUrl(url)) {
-        sendResponse({ error: `Invalid URL: ${url}`, status: 0, statusText: 'Invalid URL' });
-        return true;
-      }
-
-      tabHasAuthorizedGMXhrScript(senderTabUrl)
-        .then((authorized) => {
-          if (!authorized) {
-            sendResponse({ error: 'No enabled matching script grants GM_xmlhttpRequest', status: 0, statusText: 'Forbidden' });
-            return;
-          }
-
-          const controller = new AbortController();
-          const timeoutId = setTimeout(() => {
-            controller.abort();
-          }, GM_XHR_TIMEOUT);
-
-          return fetch(url, {
-            method: method || 'GET',
-            headers: headers,
-            body: ['GET', 'HEAD'].includes((method || 'GET').toUpperCase()) ? undefined : data,
-            credentials: 'omit',
-            signal: controller.signal
-          })
-          .then(async (res) => {
-            clearTimeout(timeoutId);
-            const contentLength = Number(res.headers.get('content-length') || '0');
-            if (contentLength > GM_XHR_MAX_RESPONSE_BYTES) {
-              sendResponse({
-                error: 'Response too large',
-                status: 0,
-                statusText: 'Response Too Large',
-                url
-              });
-              return;
-            }
-
-            const responseHeaders = Array.from(res.headers.entries())
-              .map(([k, v]) => `${k}: ${v}`)
-              .join('\r\n');
-
-            if (binary) {
-              const buffer = await res.arrayBuffer();
-              if (buffer.byteLength > GM_XHR_MAX_RESPONSE_BYTES) {
-                sendResponse({
-                  error: 'Response too large',
-                  status: 0,
-                  statusText: 'Response Too Large',
-                  url
-                });
-                return;
-              }
-              sendResponse({
-                status: res.status,
-                statusText: res.statusText,
-                responseHeaders,
-                responseText: '',
-                responseBase64: arrayBufferToBase64(buffer),
-                finalUrl: res.url
-              });
-              return;
-            }
-
-            const text = await res.text();
-            if (text.length > GM_XHR_MAX_RESPONSE_BYTES) {
-              sendResponse({
-                error: 'Response too large',
-                status: 0,
-                statusText: 'Response Too Large',
-                url
-              });
-              return;
-            }
-
-            sendResponse({
-              status: res.status,
-              statusText: res.statusText,
-              responseHeaders,
-              responseText: text,
-              finalUrl: res.url
-            });
-          })
-          .catch((err) => {
-            clearTimeout(timeoutId);
-            if (err.name === 'AbortError') {
-              sendResponse({
-                error: `Request timeout after ${GM_XHR_TIMEOUT / 1000}s`,
-                status: 0,
-                statusText: 'Timeout',
-                url
-              });
-            } else {
-              sendResponse({
-                error: err instanceof Error ? err.message : 'Unknown error',
-                status: 0,
-                statusText: 'Network Error',
-                url
-              });
-            }
-          });
+      const payload = message.payload as GMXhrPayload;
+      handleGmXhrRequest(payload, sender)
+        .then((response) => {
+          sendResponse(response);
         })
-        .catch(() => {
-          sendResponse({ error: 'Authorization check failed', status: 0, statusText: 'Error' });
+        .catch((error) => {
+          sendResponse({
+            nonce: payload.nonce,
+            error: error instanceof Error ? error.message : 'Unknown error',
+            status: 0,
+            statusText: 'Error'
+          });
         });
-
       return true;
     }
 

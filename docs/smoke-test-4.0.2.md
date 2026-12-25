@@ -1,0 +1,476 @@
+# EdgeGenius 4.0.2 真机冒烟清单
+
+> 适用版本：**4.0.2**（dist/manifest.json 应为 `4.0.2`）
+> 文档性质：人工回归清单，只描述验证步骤与预期，不代表代码改动。
+> 建议一次性完整执行；每条的「实际结果」留空，现场勾选并补备注。
+
+---
+
+## 0. 环境准备（先做这几步，后面都依赖）
+
+1. **构建产物**：在仓库根目录执行 `npm run build`，确认 `dist/manifest.json` 的 `version` 为 `4.0.2`。
+2. **浏览器**：Chrome/Edge 较新版本（`chrome.userScripts` 需要 Chrome 138+ 或已开放该 API 的版本；旧版本只能走回退注入）。
+3. **加载扩展**：打开 `chrome://extensions`（Edge 为 `edge://extensions`）→ 打开「开发者模式」→「加载已解压的扩展程序」→ 选择 `dist/` 目录。
+4. **开启用户脚本权限**：扩展详情页 → 打开「允许用户脚本 / Allow User Scripts」开关。**这是 MV3 原生注入链路的前提**，关闭时扩展会退回 `executeScript` 注入（见 1.2）。
+5. **打开调试窗口**：扩展详情页 → 点击 Service Worker 的「检查视图」，全程保留控制台；页面侧用 F12 打开目标页控制台。
+6. **准备测试素材**：
+   - 一个本地空白站点或任意公开站点（建议 `https://example.com`、`https://github.com`（严格 CSP）、`https://www.w3schools.com/tags/tryit.asp?filename=html_iframe`（含 iframe））。
+   - 一个 Tampermonkey 导出的 `.user.js`（含 `@match`、`@grant GM_xmlhttpRequest`、`@require` 更佳）。
+   - 一个只声明 `@include` 的脚本（见 6.2）。
+   - AI 部分需要：DeepSeek API Key、一个 OpenAI 兼容端点（或本地 mock，见附录 A）。
+7. **数据备份**：进入扩展 → 设置 →「备份」，先导出一份 JSON，避免验证过程中误删脚本。
+
+> 提示：清单中「预期结果」以当前 4.0.2 代码实现为准；若实际与预期不同，先记录现象再判定，不要直接改数据掩盖问题。
+
+---
+
+## 1. 安装与权限
+
+### 1.1 安装与基础可用性
+- **前置条件**：已完成第 0 节第 1–4 步。
+- **操作步骤**：
+  1. 扩展详情页确认名称、版本显示 **4.0.2**，无「错误」红色提示。
+  2. 点击工具栏图标打开 popup，确认页面正常渲染、无空白。
+  3. 打开「脚本库」，确认列表能加载（空列表显示「暂无脚本」）。
+- **预期结果**：扩展加载无报错；popup 正常；版本显示 4.0.2；列表可加载。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 1.2 未开启「用户脚本」权限时的降级
+- **前置条件**：扩展详情页**关闭**「允许用户脚本」开关；已安装至少 1 个启用脚本且匹配当前站点。
+- **操作步骤**：
+  1. 刷新目标页面。
+  2. 观察 Service Worker 控制台与页面控制台。
+  3. 打开 popup 与设置页，观察是否有权限提示。
+- **预期结果**：
+  - 扩展回退到 `chrome.scripting.executeScript`（MAIN world）注入，脚本**尽量**仍能运行；Service Worker 控制台会出现 `chrome.userScripts unavailable; using executeScript fallback injection (phase: ...)`（3.6.2 起，`complete` / `spa` 阶段打印），注册抛错时另有 `falling back to executeScript` 警告。
+  - 严格 CSP 站点上回退注入会被拦截，页面控制台出现 `Executing inline script violates ... Content Security Policy`，并可能伴随 `Injection failed (may be blocked by page CSP; enable User Scripts permission ...)`。
+  - 设置页底部保留同样的「用户脚本权限」说明（开启路径 + 重新加载扩展/刷新页面）；popup 顶部出现醒目的「用户脚本权限」提示条，文案与设置页一致（同一套 i18n key）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 1.3 开启权限后的原生注入
+- **前置条件**：重新打开「允许用户脚本」开关。
+- **操作步骤**：刷新同一页面，观察脚本是否执行；在 `chrome://extensions` 的 Service Worker 控制台执行 `chrome.userScripts.getScripts()`（需在扩展上下文）。
+- **预期结果**：脚本正常执行；`getScripts()` 能列出已注册脚本（id 与本地脚本 id 对应）；重新打开 popup 时顶部权限提示条不再出现。
+
+### 1.4 权限提示条与「重新检测」
+- **前置条件**：关闭「允许用户脚本」开关，打开 popup。
+- **操作步骤**：
+  1. 确认 popup 顶部出现提示条，记录文案与开启路径。
+  2. 在权限仍关闭时点「重新检测」，观察提示条。
+  3. 到扩展详情页打开「允许用户脚本」，回到 popup 再点「重新检测」（无需重启扩展）。
+  4. 切换界面语言（EN/JA/ES），确认提示条与设置页文案同步翻译、无残留 key。
+- **预期结果**：初始提示条可见且说明「兼容注入模式 / 严格 CSP 可能无法执行 / 开启路径 / 需重载或刷新」；权限仍关闭时点「重新检测」提示条保持；权限开启后点「重新检测」提示条**即时消失**（检测到 `chrome.userScripts` 可用即隐藏，不需要重启扩展）；设置页底部说明与提示条为同一套文案；四语言无未翻译 key。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 2. 注入正确性
+
+> 建议准备一个「探针脚本」，内容包含：`console.log`、`document.documentElement` 是否可用的时间点、向页面插入一个带 id 的标记元素。
+
+### 2.1 启用 / 禁用
+- **前置条件**：探针脚本匹配当前站点并处于启用状态。
+- **操作步骤**：
+  1. 刷新页面，确认脚本执行（控制台日志 + 页面标记）。
+  2. 回到脚本库点击开关禁用该脚本。
+  3. 再刷新页面（或在已打开页面等待一次 SPA 导航）。
+- **预期结果**：启用时执行；禁用后不再执行；不需要重装扩展；图标角标数量随启用脚本数变化。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 2.2 document-start / document-end / document-idle 三种时机
+- **前置条件**：准备 3 个脚本，除 `@run-at` 外内容一致，分别在日志中打印 `document.readyState`。
+- **操作步骤**：逐个启用（或一次性启用 3 个，日志前缀区分），刷新页面，对比 `readyState` 与 DOM 可用性。
+- **预期结果**：
+  - `document-start`：`readyState` 为 `loading`，`document.body` 可能为 null。
+  - `document-end`：`readyState` 为 `interactive` 或 `complete`，DOM 已可查询。
+  - `document-idle`：`readyState` 为 `complete`。
+  - 开启用户脚本权限时应由 `chrome.userScripts` 精确按 runAt 注入；回退注入时只有 `document-start` 会立即注入，其余在 `complete` 阶段补齐。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 2.3 SPA 前进 / 后退与重复注入
+- **前置条件**：在 SPA 站点（如 `https://github.com` 的站内跳转）启用一个匹配该站的探针脚本，日志带 URL 与时间戳。
+- **操作步骤**：
+  1. 页面内点击进入另一个路由（不整页刷新）。
+  2. 浏览器「后退」，再「前进」。
+  3. 统计同一 URL 上的注入次数。
+- **预期结果**：URL 变化后脚本会针对新 URL 再执行；同一 URL 在一次会话内不会重复注入（内部按 `脚本 id + URL` 去重）；后退/前进到已访问 URL 时**不会**再次执行，属于当前实现的已知行为，记录即可。
+  - **3.6.2 起**：原生 `chrome.userScripts` 生效时，SPA 路由变化**不再**做内联回退重注入（避免严格 CSP 站点报错与重复执行），Service Worker 控制台输出 `chrome.userScripts is active; skipping inline fallback re-injection for SPA navigation`；只有权限未开启或原生不可用时才保留 SPA 回退。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 2.4 严格 CSP 站点
+- **前置条件**：开启「允许用户脚本」；在 `https://github.com` 启用匹配探针脚本。
+- **操作步骤**：刷新页面，并在站内做一次 SPA 跳转，观察脚本日志与页面控制台 CSP 报错。
+- **预期结果**：原生 userScripts 链路下脚本可正常执行，整页加载与 SPA 跳转**都不应**出现 CSP 拦截报错；若关闭权限走回退注入，则可能被 CSP 拦截并输出失败日志，同时 Service Worker 控制台出现 `chrome.userScripts unavailable; using executeScript fallback injection`（属于已知限制）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 2.5 @include / @exclude-match / @noframes
+- **前置条件**：准备脚本 A：`@match *://*/*` + `@exclude-match *://example.com/*`；脚本 B：`@include https://example.com/*`；脚本 C：`@noframes`。
+- **操作步骤**：
+  1. 分别启用 A/B/C，打开 `https://example.com` 与另一个站点，观察执行情况。
+  2. 脚本 C 在 `https://www.w3schools.com/tags/tryit.asp?filename=html_iframe` 上验证：顶层页执行、iframe 内不执行。
+- **预期结果**：
+  - A 在 example.com **不执行**，在其他站点执行（排除规则优先）。
+  - B 只在 example.com 执行。
+  - C 只在顶层窗口执行，iframe 内不执行（日志中 `window.top !== window` 时不运行）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 3. GM API
+
+> 建议写一个综合测试脚本，每个能力输出一条带前缀的日志，避免逐条改代码。
+
+### 3.1 存储 CRUD 与变更监听
+- **前置条件**：脚本匹配当前站点且已启用。
+- **操作步骤**：
+  1. `GM_setValue('k', {a:1})` → `GM_getValue('k')` → `GM_listValues()` → `GM_deleteValue('k')`。
+  2. `GM_addValueChangeListener('k', fn)` 后修改 `k`，观察 `fn(name, oldValue, newValue, remote)`。
+  3. 同一站点打开两个标签页，在 A 页修改值，观察 B 页监听是否触发（`remote=true`）。
+  4. `GM_removeValueChangeListener(id)` 后再修改，确认不再回调。
+- **预期结果**：读写/删除/列举正确；同页面监听立即触发；同源跨标签页通过 `storage` 事件触发且 `remote=true`；移除后不再触发。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.2 addStyle / addElement
+- **操作步骤**：`GM_addStyle('body{background:#f5f5f5 !important}')`；`GM_addElement('div', {id:'eg-test'}, 'hello')`。
+- **预期结果**：样式生效且返回 `<style>` 元素；元素插入到 `head`/`documentElement` 且返回该元素，文本/子节点正确。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.3 notification
+- **操作步骤**：在页面未授权通知时调用 `GM_notification({title:'t', text:'body'}, cb)`；授权后再调用一次。
+- **预期结果**：未授权时会请求权限，拒绝/不可用时回调仍会被调用，控制台可能输出提示；授权后弹出系统通知，点击通知页面获得焦点。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.4 registerMenuCommand
+- **操作步骤**：调用 `GM_registerMenuCommand('测试命令', () => console.log('clicked'))`，记录返回值；再调用 `GM_unregisterMenuCommand(id)`。
+- **预期结果**：返回命令 id；控制台输出登记信息；**当前版本没有命令菜单 UI，命令无法被点击执行**（不要判为失败，见「已知限制」）；反注册不报错。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.5 openInTab / clipboard / download
+- **操作步骤**：
+  1. `GM_openInTab('https://example.com')`。
+  2. `GM_setClipboard('edgegenius-test')`，粘贴到输入框。
+  3. `GM_download({url:'https://example.com/favicon.ico', name:'eg.ico'})`，观察下载。
+- **预期结果**：新标签打开；剪贴板内容正确（权限受限时控制台提示失败）；下载触发浏览器下载且文件名符合 `name`（跨域资源经后台代理拉取）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.6 getResourceText / getResourceURL
+- **前置条件**：脚本声明 `@resource demo https://example.com/`（或任一可访问的文本资源）。
+- **操作步骤**：`GM_getResourceText('demo')`、`GM_getResourceURL('demo')`；再请求一个不存在的资源名。
+- **预期结果**：文本资源返回内容；URL 返回 `data:` URL 可直接用于 `img.src`；未知资源名返回空/`undefined` 并在控制台告警。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.7 unsafeWindow 与 GM.* Promise 版
+- **操作步骤**：
+  1. 在页面控制台定义 `window.__pageGlobal = 1`，脚本中比较 `unsafeWindow === window` 并读取 `unsafeWindow.__pageGlobal`。
+  2. 依次调用 `GM.getValue / GM.setValue / GM.deleteValue / GM.listValues / GM.addStyle / GM.addElement / GM.openInTab / GM.setClipboard / GM.notification / GM.getResourceText / GM.getResourceUrl / GM.download / GM.xmlHttpRequest`。
+- **预期结果**：`unsafeWindow === window` 为 true，但读不到页面主世界的 `__pageGlobal`（脚本运行在隔离上下文，这是设计现状）；`GM.*` 均返回 Promise 且可 `await`，`GM.xmlHttpRequest` 返回带 `abort()` 的对象。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 3.8 GM_info
+- **操作步骤**：打印 `GM_info`。
+- **预期结果**：`scriptHandler === 'EdgeGenius'`，`version === '4.0.2'`，`script.name/matches/grant/run-at` 与脚本元数据一致。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 4. GM_xmlhttpRequest
+
+> 建议统一用 `https://httpbin.org` 作为目标（GET `/json`、慢响应 `/delay/10`）。
+
+### 4.1 正常请求
+- **操作步骤**：脚本中 `GM_xmlhttpRequest({method:'GET', url:'https://httpbin.org/json', onload: r => console.log(r.status, r.responseText)})`。
+- **预期结果**：`onload` 被调用，`status=200`，`responseText` 为 JSON 文本，`responseHeaders` 有内容，`finalUrl` 为重定向后的地址。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.2 @connect 白名单
+- **前置条件**：脚本声明 `@grant GM_xmlhttpRequest`。
+- **操作步骤**：
+  1. 先不声明 `@connect`，请求 `https://example.com`，确认可通。
+  2. 改为 `@connect httpbin.org`，再次请求 `https://example.com`。
+  3. 再请求 `https://httpbin.org/json`。
+- **预期结果**：未声明 `@connect` 时放行所有 http/https（低版本行为）；声明后未列出的域名被拒绝，`status=0`、`statusText=Forbidden`、`error` 含 `Target domain is not allowed by @connect`；白名单内域名正常。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.3 页面伪造 postMessage 必须被拒
+- **前置条件**：任意已启用脚本的页面，打开页面控制台。
+- **操作步骤**：在页面控制台直接伪造消息：
+  ```js
+  window.postMessage({
+    type: 'EG_GM_xhr_request',
+    requestId: 'forged-1',
+    nonce: 'x'.repeat(16),
+    scriptId: 'whatever',
+    token: 'forged-token',
+    url: 'https://example.com'
+  }, location.origin);
+  window.addEventListener('message', e => {
+    if (e.data && e.data.type === 'EG_GM_xhr_response') console.log('resp', e.data);
+  });
+  ```
+- **预期结果**：不会真正发出请求；收到 `EG_GM_xhr_response`，`status=0`、`error` 为 `Invalid or expired script instance token` 或 `Missing script instance credentials`；后台控制台无外发请求记录。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.4 abort 真正断网
+- **操作步骤**：请求 `https://httpbin.org/delay/10`，保存返回对象 `req`，1 秒后调用 `req.abort()`；同时打开 DevTools → Network 观察该请求。
+- **预期结果**：Network 面板显示请求 `(canceled)`，`onabort` 被调用（若未提供则 `onerror`），后台返回 `Aborted`；页面不报未捕获异常。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.5 timeout
+- **操作步骤**：请求 `https://httpbin.org/delay/10`，`timeout: 2000`。
+- **预期结果**：约 2 秒后触发 `ontimeout`（无 `ontimeout` 时触发 `onerror`），错误信息含 `Request timeout after`；后台超时被限制在 1s–120s，未传时默认 60s。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.6 onprogress
+- **操作步骤**：请求一个较大的资源（如 `https://httpbin.org/bytes/102400` 或大图），传入 `onprogress` 回调。
+- **预期结果**：当前实现**不会派发进度事件**，`onprogress` 不会被调用；这是实现现状（见「已知限制」），记录即可，不要判为回归。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.7 responseType
+- **操作步骤**：分别以 `responseType: 'json'`、`'arraybuffer'`、`'blob'`、`'text'` 请求 `https://httpbin.org/json`（二进制可换图片地址）。
+- **预期结果**：`json` 返回已解析对象；`arraybuffer` 返回 `ArrayBuffer`；`blob` 返回 `Blob`；`text` 返回字符串；`response`/`responseText` 与类型匹配。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 4.8 请求大小限制（可选）
+- **操作步骤**：请求超过 10MB 的响应；构造超过 5MB 的请求体。
+- **预期结果**：响应超限返回 `Response too large`（status 0）；请求体超限被内容脚本拒绝，返回 `Request body too large`。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 5. @require / @resource 预取与内联执行
+
+### 5.1 @require 预取并先于主脚本执行
+- **前置条件**：脚本声明 `@require https://cdn.jsdelivr.net/npm/dayjs@1.11.10/dayjs.min.js`（或任一稳定 CDN 库），主脚本第一行使用该库的全局变量。
+- **操作步骤**：保存脚本 → 刷新页面 → 观察日志。
+- **预期结果**：库在主脚本前按声明顺序执行，主脚本可直接使用其全局变量；不需要页面额外请求脚本标签；重新加载页面时命中缓存（30 分钟内）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 5.2 @require 加载失败时的降级
+- **操作步骤**：把 `@require` 改成一个 404 地址，保存并刷新。
+- **预期结果**：该依赖被跳过，主脚本仍会执行（可能因缺少依赖报错，这是脚本自身问题）；不会导致扩展注入整体失败。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 5.3 @resource 文本与 URL
+- **前置条件**：脚本声明 `@resource logo https://example.com/favicon.ico` 与一个文本资源。
+- **操作步骤**：`GM_getResourceText` 读取文本资源；`GM_getResourceURL` 作为 `img.src` 插入页面。
+- **预期结果**：文本内容正确；`data:` URL 图片可正常显示；未知资源名返回空并告警。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 6. 导入
+
+### 6.1 导入 Tampermonkey 脚本并运行
+- **前置条件**：准备一个从 Tampermonkey 导出的 `.user.js`（含 `@match`、`@grant GM_xmlhttpRequest`、`@connect` 更佳）。
+- **操作步骤**：脚本库 →「导入」选择文件（或直接拖入）→ 打开匹配站点 → 刷新。
+- **预期结果**：提示「成功导入 1 个脚本」；脚本出现在列表中，元数据（名称/版本/匹配/描述）解析正确；刷新后正常执行，GM_xmlhttpRequest 按 `@connect` 工作。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 6.2 只声明 @include 的脚本不再全站匹配
+- **前置条件**：构造脚本：
+  ```js
+  // ==UserScript==
+  // @name         Include Only
+  // @namespace    https://www.acgline.org/
+  // @version      0.1
+  // @include      https://example.com/*
+  // @grant        none
+  // ==/UserScript==
+  console.log('[include-only]', location.href);
+  ```
+- **操作步骤**：导入该脚本 → 查看列表中「匹配」一栏 → 分别在 `https://example.com` 和另一个站点刷新。
+- **预期结果**：列表中不出现 `*://*/*`（匹配项为空或仅显示 include）；只在 example.com 执行，其他站点不执行且角标不计入。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 6.3 备份 JSON 导入
+- **操作步骤**：设置 →「备份」导出 JSON，删除一个脚本后再导入该 JSON。
+- **预期结果**：脚本恢复，历史/元数据字段不丢失；重复导入不产生明显重复数据（或按现有去重逻辑处理，记录实际表现）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 7. AI（DeepSeek / CUSTOM × 新建 / 改写）
+
+> 进入方式：脚本库 →「新建」或打开已有脚本 → 编辑区底部输入需求 →「生成」。
+> 4.0.0 已移除 Google Gemini：设置页只剩 DeepSeek 与自定义两个选项，默认 DeepSeek；默认 provider 必须配置 Key 才能生成。
+
+### 7.1 DeepSeek × 新建
+- **前置条件**：设置 → AI 模型选「DeepSeek」→ 填入有效 Key → 保存；不填错误 Key。
+- **操作步骤**：新建脚本 → 输入需求（如「在当前网站右下角加一个返回顶部按钮」）→ 生成。
+- **预期结果**：底部浮条显示「AI 正在生成... (N 行)」并递增；编辑器实时出现代码；完成后状态为「生成完成」，代码含 `// ==UserScript==` 元数据；可正常保存。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.2 DeepSeek × 改写
+- **前置条件**：打开一个已有脚本，编辑器处于「增量更新」模式。
+- **操作步骤**：输入改写需求（如「增加一个开关按钮并持久化状态」）→ 生成。
+- **预期结果**：返回完整脚本而非片段；原有功能与元数据保留；`@version` 按 semver 递增（补丁/次要/主要规则生效）；生成后出现「应用并保存 / 撤销 / 对比」入口。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.3 CUSTOM × 新建 / 改写
+- **前置条件**：设置 →「自定义」→ 填 API 地址（http/https）、Key、模型名 → 保存。
+- **操作步骤**：分别执行一次新建与改写。
+- **预期结果**：请求发往填写的端点（DevTools Network 可见，Authorization 为 Bearer Key）；模型名为填写值（留空时默认 `gpt-3.5-turbo`）；新建/改写均流式出码。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.4 CUSTOM 配置异常
+- **操作步骤**：把 API 地址清空或改成 `ftp://...` 后生成；再把 Key 改成少于 10 位。
+- **预期结果**：不发出请求；提示 `MISSING_API_KEY`（对应「缺少 API Key」）或 `Custom API URL must be http or https`；界面不白屏、可继续操作。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.5 旧 GOOGLE 数据迁移
+- **前置条件**：在 3.x 版本里把 provider 存成 GOOGLE（或在 storage.local 手动写入 `ai_provider: "GOOGLE"`），再升级到 4.0.2（Gemini 是在 4.0.0 移除的）。
+- **操作步骤**：打开设置页 → 观察 AI 模型选择与提示；随后不做任何配置，直接新建脚本生成一次。
+- **预期结果**：设置页自动选中 DeepSeek，并出现「Gemini 支持已移除，已切换为 DeepSeek，请配置 Key」的提示；未配置 Key 时生成提示缺少 API Key，不出现无法处理的异常或白屏；填写 Key 后可正常生成。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.6 取消
+- **操作步骤**：生成过程中点击「停止」。
+- **预期结果**：状态变为「已取消 / 用户取消」，浮条消失；后台任务不再写入；随后立即再次生成可正常开始（不被上一次任务阻塞）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.7 超时
+- **前置条件**：使用附录 A 的本地 mock，把 `/hang` 设为永不返回；自定义 provider 指向该 mock。
+- **操作步骤**：发起生成后等待。
+- **预期结果**：扩展侧任务在超过约 150 秒后判定「生成超时」（任务状态由 SW 的过期检查触发），不无限停留在生成中；web 版则约 60 秒响应头超时，提示 `AI request timeout`。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 7.8 断流
+- **前置条件**：使用附录 A 的 mock `/partial`（发送若干 SSE 事件后直接关闭连接）。
+- **操作步骤**：发起生成，观察状态与已生成代码。
+- **预期结果**：流结束后任务落到「生成完成」，保留已收到的部分代码；不会卡在生成中；取消/再次生成均正常；控制台无未捕获异常。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 8. UI 的 P0 项
+
+### 8.1 草稿保护与返回编辑器
+- **操作步骤**：
+  1. 打开一个脚本，修改代码但**不保存**。
+  2. 顶部点「设置」（或切换「脚本库」）。
+  3. 弹出确认框「当前有未保存的更改，确定放弃并离开吗？」→ 确认离开。
+  4. 在设置页点「返回编辑器」。
+- **预期结果**：离开前有确认；返回后编辑器恢复刚才的未保存代码（来自 sessionStorage 草稿），不会回到上次保存版本；新建脚本（无 id）同样适用。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 8.2 默认模板安全扫描不误报
+- **操作步骤**：脚本库 →「新建」→ 观察默认模板内容与编辑器的「安全检测」面板。
+- **预期结果**：模板的 `@match` 为当前站点（如 `*://example.com/*`），`@grant none`，没有示例外部域名；安全检测显示「低风险」或「中风险」，**不是高风险**；「外部域名」为空（注释里的示例 URL 不再被统计）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 8.3 同步完成后能再次同步
+- **前置条件**：已用 GitHub Token 登录；有至少 1 个本地脚本。
+- **操作步骤**：设置 →「开始同步」→ 等待结果 → 点「再次同步」→ 再点「关闭」。
+- **预期结果**：结果区显示「同步完成」、导入/上传/跳过统计与「再次同步 / 关闭」两个按钮；点「再次同步」能重新跑一遍（进度从「正在检查仓库」开始，结果被重置）；点「关闭」后回到「开始同步」按钮，状态已复位。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 8.4 查看进度能定位到对应脚本
+- **前置条件**：准备 2 个以上脚本，在其中一个（非当前打开）上发起 AI 生成。
+- **操作步骤**：生成中切到脚本库 → 点底部浮条的「查看」。
+- **预期结果**：直接打开**正在生成的那个脚本**的编辑器（按 scriptId 定位），不是空白编辑器或别的脚本；浮条与编辑器进度一致。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 8.5 异常不白屏
+- **前置条件**：先按第 0 节导出备份。
+- **操作步骤**：
+  1. 在 Service Worker 控制台执行：`chrome.storage.local.set({ user_scripts: { bad: 1 } })`。
+  2. 关闭并重新打开 popup。
+  3. 恢复数据（重新导入备份，或用 `chrome.storage.local.set({user_scripts: []})` 后导入）。
+- **预期结果**：要么优雅降级为空列表/错误提示，要么显示「出错了 / 发生了意外错误，请重试。/ 重试」的 ErrorBoundary fallback；**不会整页空白**；点「重试」可恢复渲染；语言切换时 fallback 不因缺少 i18n context 再次崩溃。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+### 8.6 文案与多语言
+- **操作步骤**：删除一个脚本、制造一次脚本加载失败、切换一次开关失败；再把界面语言依次切到 EN/JA/ES。
+- **预期结果**：删除提示为「已删除「脚本名」」而不是「删除 已保存」；加载失败显示「加载脚本失败：…」，开关失败显示「切换脚本状态失败：…」；切换语言后上述文案与主要按钮均无未翻译 key 或残留中文（除产品名）。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 9. 版本确认
+
+### 9.1 构建产物版本
+- **操作步骤**：查看 `dist/manifest.json`；打开扩展详情页；在页面控制台读取 `GM_info.version`（用 3.8 的探针脚本）。
+- **预期结果**：三处均为 **4.0.2**；`package.json`、根 `manifest.json`、`config/appConfig.ts` 的版本一致。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
+---
+
+## 已知限制（验证时不要误判为缺陷）
+
+以下为当前版本的既定行为，来自 README「已知差异」与实现现状：
+
+1. **`GM_addValueChangeListener` 仅同源生效**：跨域同步未实现，数据仍是按 origin 隔离的 `localStorage`；跨站点不会同步变更。
+2. **`@grant` 只对 `GM_xmlhttpRequest` 生效**：其余 GM API 始终注入，没有 Tampermonkey `@grant none` 时隐藏 API 的行为；但 `GM_xmlhttpRequest` 必须声明 `@grant` 且通过 token/nonce/匹配/`@connect` 校验才会真正发出。
+3. **`GM_registerMenuCommand` 没有菜单 UI**：只登记命令并打印日志，无法从界面点击执行。
+4. **部分 Tampermonkey 能力未实现**：`GM_cookie`、`@sandbox` 不支持；`@run-at context-menu` 无对应时机，按 `document-idle` 处理。
+5. **`executeScript` 回退注入隔离性弱且受页面 CSP 限制**：未开启「用户脚本」权限或原生注册失败时，脚本走页面 MAIN world 并通过内联 `<script>` 执行，隔离性弱于 `chrome.userScripts`，严格 CSP 站点（如 github.com）会被 CSP 拦截并报 `Executing inline script violates ... Content Security Policy`；建议在扩展详情页启用「用户脚本」。
+6. **未声明 `@match` / `@include` 的脚本仍按全站运行**（`*://*/*`，沿用旧版本行为）；只声明 `@include` 的脚本已按 6.2 收窄，不要混淆这两种情况。
+7. **`GM_xmlhttpRequest` 不派发 `onprogress`**：当前只支持 onload/onerror/ontimeout/onabort 与 `responseType`，进度事件不会触发（4.6）。
+8. **`unsafeWindow` 指向隔离上下文的 `window`**：脚本读不到页面主世界自定义的全局变量，与 Tampermonkey 的语义不同。
+9. **Gemini 已移除**：4.0.0 起不再提供服务端 Gemini 代理；旧 GOOGLE provider 会回退为 DeepSeek 并要求配置 Key，属于预期迁移行为，不是缺陷。
+10. **SPA 注入策略**：原生 `chrome.userScripts` 生效时，SPA 路由变化不再重复注入（v3.6.2 起，整页导航由原生 API 负责，SW 控制台会打印跳过原因）；只有原生不可用的回退路径会按「脚本 id + URL」尝试一次，且该路径在严格 CSP 站点可能被拦截。
+
+---
+
+## 附录 A：本地 AI mock（用于超时 / 断流用例）
+
+> 仅用于人工验证，不属于仓库代码，无需提交。
+
+```js
+// mock-ai.mjs —— node mock-ai.mjs 后监听 http://localhost:8787
+import http from 'node:http';
+
+const cors = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': '*',
+  'Content-Type': 'text/event-stream'
+};
+
+http.createServer((req, res) => {
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, cors).end();
+    return;
+  }
+  if (req.url === '/hang') {
+    // 永不返回：验证超时
+    return;
+  }
+  if (req.url === '/partial') {
+    res.writeHead(200, cors);
+    const chunk = (n) => `data: ${JSON.stringify({ choices: [{ delta: { content: n } }] })}\n\n`;
+    res.write(chunk('// ==UserScript==\n'));
+    res.write(chunk('// @name Mock\n'));
+    setTimeout(() => res.destroy(), 300); // 直接断流，不发 [DONE]
+    return;
+  }
+  res.writeHead(200, cors);
+  const full = `// ==UserScript==\n// @name Mock\n// @namespace https://www.acgline.org/\n// @version 0.1\n// @match *://*/*\n// @grant none\n// ==/UserScript==\nconsole.log('mock');\n`;
+  for (const line of full.split('\n')) {
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: line + '\n' } }] })}\n\n`);
+  }
+  res.write('data: [DONE]\n\n');
+  res.end();
+}).listen(8787, () => console.log('mock ai on :8787'));
+```
+
+自定义 provider 配置：API 地址 `http://localhost:8787/partial`（或 `/hang`）、Key 任意 ≥10 位、模型名任意。
+
+---
+
+## 附录 B：结果汇总
+
+| 章节 | 通过 | 失败 | 备注 |
+|------|------|------|------|
+| 1 安装与权限 |  |  |  |
+| 2 注入正确性 |  |  |  |
+| 3 GM API |  |  |  |
+| 4 GM_xmlhttpRequest |  |  |  |
+| 5 @require / @resource |  |  |  |
+| 6 导入 |  |  |  |
+| 7 AI |  |  |  |
+| 8 UI P0 |  |  |  |
+| 9 版本 |  |  |  |
+
+- 验证人：____________　日期：____________　浏览器/版本：____________
+- 结论：☐ 可发布　☐ 有阻塞问题（附清单）

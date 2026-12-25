@@ -1,3 +1,4 @@
+import { APP_CONFIG } from '../config/appConfig';
 export const escapeHtml = (unsafe: string): string => {
   if (!unsafe) return '';
   return unsafe
@@ -22,7 +23,7 @@ export const validateFilename = (filename: string, maxLength: number = 200): boo
   return true;
 };
 
-export const validateScriptCode = (code: string, maxSize: number = 1024 * 1024): { valid: boolean; error?: string } => {
+export const validateScriptCode = (code: string, maxSize: number = APP_CONFIG.SCRIPT.MAX_SIZE): { valid: boolean; error?: string } => {
   if (!code || typeof code !== 'string') {
     return { valid: false, error: '代码不能为空' };
   }

@@ -1,19 +1,31 @@
 import { UserScript, Language, AIProvider, ScriptVersion, CustomAIConfig } from '../types';
 import { validateFilename, validateScriptCode as validateCode } from '../utils/helpers';
 import { encryptText, decryptText } from '../utils/encryption';
-import { parseScriptMetadata } from '../utils/metadata';
+import { parseScriptMetadata, normalizeRunAt } from '../utils/metadata';
 import { 
   chromeStorageGet, 
   chromeStorageSet, 
   chromeStorageSyncGet
 } from '../utils/chromeApi';
 import { DEFAULT_SCRIPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE, APP_CONFIG } from '../config/appConfig';
+import { normalizeAIProvider } from './ai/credentials';
 
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_SCRIPT_NAME_LENGTH = APP_CONFIG.SCRIPT.MAX_NAME_LENGTH;
 const MAX_SCRIPT_COUNT = APP_CONFIG.SCRIPT.MAX_COUNT;
 
 export const DEFAULT_SCRIPT_TEMPLATE = CONFIG_DEFAULT_TEMPLATE;
+
+/**
+ * 自动同步由调用方（popup）注入，避免 service 反向依赖 GitHub 层。
+ * 不传参数表示全量同步，传脚本表示单条同步。
+ */
+type AutoSyncHandler = (script?: UserScript) => Promise<void>;
+let autoSyncHandler: AutoSyncHandler | null = null;
+
+export function registerAutoSyncHandler(handler: AutoSyncHandler | null): void {
+  autoSyncHandler = handler;
+}
 
 function validateScriptName(name: string): boolean {
   return validateFilename(name, MAX_SCRIPT_NAME_LENGTH);
@@ -72,7 +84,7 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
       };
       
       const existingHistory = oldScript.history || [];
-      script.history = [historyEntry, ...existingHistory].slice(0, 30);
+      script.history = [historyEntry, ...existingHistory].slice(0, APP_CONFIG.SCRIPT.MAX_HISTORY_VERSIONS);
     } else {
       script.history = oldScript.history || [];
     }
@@ -100,26 +112,10 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
 const autoSyncScriptToGitHub = async (script: UserScript): Promise<void> => {
   try {
     const autoSyncEnabled = await getAutoSyncToGitHub();
-    if (!autoSyncEnabled) {
+    if (!autoSyncEnabled || !autoSyncHandler) {
       return;
     }
-
-    const { isGitHubAuthenticated } = await import('./githubAuth');
-    const isAuthenticated = await isGitHubAuthenticated();
-    if (!isAuthenticated) {
-      console.log('[ScriptService] GitHub not authenticated, skipping auto sync');
-      return;
-    }
-
-    const { ensureRepoExists, uploadSingleScript } = await import('./githubRepo');
-    await ensureRepoExists();
-    
-    const result = await uploadSingleScript({ name: script.name, code: script.code });
-    if (result.success) {
-      console.log(`[ScriptService] Auto synced script '${script.name}' to GitHub`);
-    } else {
-      console.warn(`[ScriptService] Failed to auto sync script '${script.name}':`, result.error);
-    }
+    await autoSyncHandler(script);
   } catch (error) {
     console.warn('[ScriptService] Auto sync to GitHub failed:', error);
   }
@@ -199,13 +195,23 @@ export const createScriptFromCode = (code: string, id?: string): UserScript => {
     name: meta.name || '无标题脚本',
     description: meta.description || '',
     version: meta.version || '0.1',
-    match: meta.match.length > 0 ? meta.match : ['*://*/*'],
+    match: meta.match.length > 0 ? meta.match : (meta.include.length > 0 ? [] : ['*://*/*']),
     exclude: meta.exclude,
     code: code,
     enabled: true,
-    runAt: (meta.runAt as UserScript['runAt']) || 'document-idle',
+    runAt: normalizeRunAt(meta.runAt),
     updatedAt: Date.now(),
-    history: []
+    history: [],
+    namespace: meta.namespace,
+    include: meta.include.length > 0 ? meta.include : undefined,
+    excludeMatch: meta.excludeMatch.length > 0 ? meta.excludeMatch : undefined,
+    grant: meta.grant.length > 0 ? meta.grant : undefined,
+    require: meta.require.length > 0 ? meta.require : undefined,
+    resource: meta.resource.length > 0 ? meta.resource : undefined,
+    connect: meta.connect.length > 0 ? meta.connect : undefined,
+    noFrames: meta.noFrames || false,
+    icon: meta.icon,
+    homepage: meta.homepage
   };
 };
 
@@ -312,57 +318,12 @@ export const importScripts = async (file: File): Promise<number> => {
 const autoSyncAllScriptsToGitHub = async (): Promise<void> => {
   try {
     const autoSyncEnabled = await getAutoSyncToGitHub();
-    if (!autoSyncEnabled) {
+    if (!autoSyncEnabled || !autoSyncHandler) {
       return;
     }
-
-    const { isGitHubAuthenticated } = await import('./githubAuth');
-    const isAuthenticated = await isGitHubAuthenticated();
-    if (!isAuthenticated) {
-      console.log('[ScriptService] GitHub not authenticated, skipping auto sync');
-      return;
-    }
-
-    const { uploadAllScripts, ensureRepoExists } = await import('./githubRepo');
-    await ensureRepoExists();
-    
-    const result = await uploadAllScripts();
-    if (result.uploaded > 0) {
-      console.log(`[ScriptService] Auto synced ${result.uploaded} scripts to GitHub`);
-    }
-    if (result.errors.length > 0) {
-      console.warn('[ScriptService] Some scripts failed to sync:', result.errors);
-    }
+    await autoSyncHandler();
   } catch (error) {
     console.warn('[ScriptService] Auto sync all scripts to GitHub failed:', error);
-  }
-};
-
-export const getStoredApiKey = async (): Promise<string> => {
-  try {
-    const localResult = await chromeStorageGet<string>(['gemini_api_key']);
-    let encrypted = localResult.gemini_api_key || '';
-    if (!encrypted) {
-      const syncResult = await chromeStorageSyncGet<string>(['gemini_api_key']);
-      encrypted = syncResult.gemini_api_key || '';
-    }
-    if (encrypted) {
-      return await decryptText(encrypted);
-    }
-    return '';
-  } catch (error) {
-    console.error('[ScriptService] Failed to get API key:', error);
-    return '';
-  }
-};
-  
-export const setStoredApiKey = async (apiKey: string): Promise<void> => {
-  try {
-    const encrypted = apiKey ? await encryptText(apiKey) : '';
-    await chromeStorageSet({ gemini_api_key: encrypted });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set API key:', error);
-    throw new Error('Failed to save API key');
   }
 };
 
@@ -397,10 +358,25 @@ export const setStoredDeepSeekKey = async (apiKey: string): Promise<void> => {
 export const getStoredAIProvider = async (): Promise<AIProvider> => {
   try {
     const result = await chromeStorageGet<AIProvider>(['ai_provider']);
-    return result.ai_provider || AIProvider.GOOGLE;
+    return normalizeAIProvider(result.ai_provider);
   } catch (error) {
     console.error('[ScriptService] Failed to get AI provider:', error);
-    return AIProvider.GOOGLE;
+    return AIProvider.DEEPSEEK;
+  }
+};
+
+/**
+ * 旧数据迁移：历史版本保存过 GOOGLE provider，该 provider 已在 4.0.0 移除。
+ * 读到时回退为 DEEPSEEK，并返回是否发生迁移，供 UI 提示需要配置 Key。
+ */
+export const migrateLegacyAIProvider = async (): Promise<boolean> => {
+  try {
+    const result = await chromeStorageGet<string>(['ai_provider']);
+    if (result.ai_provider !== 'GOOGLE') return false;
+    await chromeStorageSet({ ai_provider: AIProvider.DEEPSEEK });
+    return true;
+  } catch {
+    return false;
   }
 };
 

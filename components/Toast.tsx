@@ -13,8 +13,17 @@ interface ToastMessage {
 
 interface ToastContextType {
   showToast: (message: string, type?: ToastType, duration?: number) => void;
-  showConfirm: (message: string, onConfirm: () => void, onCancel?: () => void) => void;
-  showConfirmWithOption: (message: string, optionLabel: string, onConfirm: (optionChecked: boolean) => void, onCancel?: () => void) => void;
+  showConfirm: (message: string, onConfirm: () => void, onCancel?: () => void, options?: ConfirmOptions) => void;
+  showConfirmWithOption: (message: string, optionLabel: string, onConfirm: (optionChecked: boolean) => void, onCancel?: () => void, options?: ConfirmOptions) => void;
+}
+
+export type ConfirmVariant = 'default' | 'danger' | 'warning';
+
+export interface ConfirmOptions {
+  /** 明确的动词文案，避免「放弃未保存」和「删除」共用同一个「确定」 */
+  confirmLabel?: string;
+  variant?: ConfirmVariant;
+  title?: string;
 }
 
 const ToastContext = createContext<ToastContextType | undefined>(undefined);
@@ -31,14 +40,14 @@ const ToastIcon: React.FC<{ type: ToastType }> = ({ type }) => {
   const iconClass = 'w-5 h-5';
   switch (type) {
     case 'success':
-      return <CheckCircle className={`${iconClass} text-green-500`} />;
+      return <CheckCircle className={`${iconClass} text-emerald-700`} />;
     case 'error':
-      return <XCircle className={`${iconClass} text-red-500`} />;
+      return <XCircle className={`${iconClass} text-rose-600`} />;
     case 'warning':
       return <AlertCircle className={`${iconClass} text-amber-500`} />;
     case 'info':
     default:
-      return <Info className={`${iconClass} text-blue-500`} />;
+      return <Info className={`${iconClass} text-blue-600`} />;
   }
 };
 
@@ -47,8 +56,8 @@ const ToastItem: React.FC<{
   onClose: (id: string) => void;
 }> = ({ toast, onClose }) => {
   const bgColors = {
-    success: 'bg-green-50 border-green-200',
-    error: 'bg-red-50 border-red-200',
+    success: 'bg-emerald-50 border-emerald-200',
+    error: 'bg-rose-50 border-rose-200',
     warning: 'bg-amber-50 border-amber-200',
     info: 'bg-blue-50 border-blue-200'
   };
@@ -62,7 +71,8 @@ const ToastItem: React.FC<{
       <span className="text-sm text-slate-700 flex-1">{toast.message}</span>
       <button
         onClick={() => onClose(toast.id)}
-        className="text-slate-400 hover:text-slate-600 transition-colors"
+        className="text-slate-500 hover:text-slate-700 transition-colors"
+        aria-label="Close notification"
       >
         <X size={16} />
       </button>
@@ -76,7 +86,16 @@ interface ConfirmState {
   onConfirm: (optionChecked?: boolean) => void;
   onCancel?: () => void;
   optionLabel?: string;
+  confirmLabel?: string;
+  variant?: ConfirmVariant;
+  title?: string;
 }
+
+const CONFIRM_BUTTON_STYLES: Record<ConfirmVariant, string> = {
+  default: 'bg-indigo-600 hover:bg-indigo-700',
+  warning: 'bg-amber-700 hover:bg-amber-800',
+  danger: 'bg-rose-600 hover:bg-rose-700'
+};
 
 const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
   isOpen,
@@ -84,16 +103,42 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
   onConfirm,
   onCancel,
   onClose,
-  optionLabel
+  optionLabel,
+  confirmLabel,
+  variant = 'default',
+  title
 }) => {
   const [optionChecked, setOptionChecked] = useState(false);
   const { t } = useTranslation();
+  const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (!isOpen) {
       setOptionChecked(false);
     }
   }, [isOpen, message]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    confirmButtonRef.current?.focus();
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCancel?.();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      previousFocusRef.current?.focus();
+    };
+  }, [isOpen, onCancel, onClose]);
 
   if (!isOpen) return null;
 
@@ -118,12 +163,29 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
         className="absolute inset-0 bg-black/30 backdrop-blur-sm"
         onClick={handleCancel}
       />
-      <div className="relative bg-white rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4 animate-in zoom-in-95 duration-200">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-dialog-title"
+        aria-describedby="confirm-dialog-message"
+        className="relative bg-white rounded-xl shadow-2xl p-6 max-w-sm w-full mx-4 animate-in zoom-in-95 duration-200"
+      >
         <div className="flex items-start gap-3 mb-4">
-          <div className="w-10 h-10 rounded-full bg-amber-100 flex items-center justify-center shrink-0">
-            <AlertCircle className="w-5 h-5 text-amber-600" />
+          <div className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+            variant === 'danger' ? 'bg-rose-100' : variant === 'warning' ? 'bg-amber-100' : 'bg-indigo-100'
+          }`}>
+            <AlertCircle
+              className={`w-5 h-5 ${
+                variant === 'danger' ? 'text-rose-600' : variant === 'warning' ? 'text-amber-700' : 'text-indigo-600'
+              }`}
+            />
           </div>
-          <p className="text-sm text-slate-700 pt-2">{message}</p>
+          <div className="min-w-0">
+            <p id="confirm-dialog-title" className="text-sm font-semibold text-slate-800">
+              {title || t('confirm')}
+            </p>
+            <p id="confirm-dialog-message" className="text-sm text-slate-600 mt-1">{message}</p>
+          </div>
         </div>
         
         {optionLabel && (
@@ -146,10 +208,11 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
             {t('cancel')}
           </button>
           <button
+            ref={confirmButtonRef}
             onClick={handleConfirm}
-            className="px-4 py-2 text-xs font-medium text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors"
+            className={`px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors ${CONFIRM_BUTTON_STYLES[variant]}`}
           >
-            {t('confirm')}
+            {confirmLabel || t('confirm')}
           </button>
         </div>
       </div>
@@ -197,22 +260,28 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     setToasts(prev => prev.filter(t => t.id !== id));
   }, []);
 
-  const showConfirm = useCallback((message: string, onConfirm: () => void, onCancel?: () => void) => {
+  const showConfirm = useCallback((message: string, onConfirm: () => void, onCancel?: () => void, options?: ConfirmOptions) => {
     setConfirmState({
       isOpen: true,
       message,
       onConfirm,
-      onCancel
+      onCancel,
+      confirmLabel: options?.confirmLabel,
+      variant: options?.variant,
+      title: options?.title
     });
   }, []);
 
-  const showConfirmWithOption = useCallback((message: string, optionLabel: string, onConfirm: (optionChecked: boolean) => void, onCancel?: () => void) => {
+  const showConfirmWithOption = useCallback((message: string, optionLabel: string, onConfirm: (optionChecked: boolean) => void, onCancel?: () => void, options?: ConfirmOptions) => {
     setConfirmState({
       isOpen: true,
       message,
       onConfirm: (checked) => onConfirm(Boolean(checked)),
       onCancel,
-      optionLabel
+      optionLabel,
+      confirmLabel: options?.confirmLabel,
+      variant: options?.variant,
+      title: options?.title
     });
   }, []);
 
@@ -224,7 +293,11 @@ export const ToastProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     <ToastContext.Provider value={{ showToast, showConfirm, showConfirmWithOption }}>
       {children}
       
-      <div className="fixed top-4 right-4 z-[90] flex flex-col gap-2 max-w-sm">
+      <div
+        className="fixed top-4 right-4 z-[90] flex flex-col gap-2 max-w-sm"
+        role="status"
+        aria-live="polite"
+      >
         {toasts.map(toast => (
           <ToastItem key={toast.id} toast={toast} onClose={removeToast} />
         ))}

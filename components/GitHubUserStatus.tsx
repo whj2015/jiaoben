@@ -68,8 +68,8 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
         )}
         <span className="text-sm font-medium text-slate-700">{user.login}</span>
         <ChevronDown
-          size={14}
-          className={`text-slate-400 transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`}
+          size={16}
+          className={`text-slate-500 transition-transform duration-200 ${isDropdownOpen ? 'rotate-180' : ''}`}
         />
       </button>
 
@@ -78,7 +78,7 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
           {user.name && (
             <div className="px-4 py-2 border-b border-slate-100">
               <div className="flex items-center gap-2">
-                <User size={14} className="text-slate-400" />
+                <User size={16} className="text-slate-500" />
                 <span className="text-sm text-slate-600">{user.name}</span>
               </div>
             </div>
@@ -88,8 +88,8 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
             onClick={handleOpenSettings}
             className="w-full flex items-center gap-2 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors duration-200"
           >
-            <Settings size={14} className="text-slate-400" />
-            <span>GitHub {t('sync') || '同步设置'}</span>
+            <Settings size={16} className="text-slate-500" />
+            <span>GitHub {t('sync')}</span>
           </button>
 
           <a
@@ -98,17 +98,17 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
             rel="noopener noreferrer"
             className="flex items-center gap-2 px-4 py-2 text-sm text-slate-600 hover:bg-slate-50 transition-colors duration-200"
           >
-            <Github size={14} className="text-slate-400" />
-            <span>GitHub {t('profile') || '主页'}</span>
+            <Github size={16} className="text-slate-500" />
+            <span>GitHub {t('profile')}</span>
           </a>
 
           <div className="border-t border-slate-100 mt-1 pt-1">
             <button
               onClick={handleLogoutClick}
-              className="w-full flex items-center gap-2 px-4 py-2 text-sm text-red-600 hover:bg-red-50 transition-colors duration-200"
+              className="w-full flex items-center gap-2 px-4 py-2 text-sm text-rose-600 hover:bg-rose-50 transition-colors duration-200"
             >
-              <LogOut size={14} />
-              <span>{t('logout') || '登出'}</span>
+              <LogOut size={16} />
+              <span>{t('logout')}</span>
             </button>
           </div>
         </div>
@@ -118,29 +118,29 @@ const GitHubUserStatus: React.FC<GitHubUserStatusProps> = ({ user, onLogout, onO
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30">
           <div className="bg-white rounded-lg shadow-xl border border-slate-200 w-72 overflow-hidden">
             <div className="flex items-center justify-between px-4 py-3 border-b border-slate-100">
-              <span className="font-medium text-slate-800">{t('logout') || '登出'}</span>
+              <span className="font-medium text-slate-800">{t('logout')}</span>
               <button
                 onClick={() => setShowLogoutConfirm(false)}
-                className="text-slate-400 hover:text-slate-600 transition-colors"
+                className="text-slate-500 hover:text-slate-600 transition-colors"
               >
                 <X size={16} />
               </button>
             </div>
             <div className="px-4 py-4">
-              <p className="text-sm text-slate-600">{t('confirmLogout') || '确定登出吗？'}</p>
+              <p className="text-sm text-slate-600">{t('confirmLogout')}</p>
             </div>
             <div className="flex gap-2 px-4 py-3 border-t border-slate-100 bg-slate-50">
               <button
                 onClick={() => setShowLogoutConfirm(false)}
                 className="flex-1 px-3 py-2 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-md hover:bg-slate-50 transition-colors duration-200"
               >
-                {t('cancel') || '取消'}
+                {t('cancel')}
               </button>
               <button
                 onClick={handleConfirmLogout}
-                className="flex-1 px-3 py-2 text-sm font-medium text-white bg-red-500 rounded-md hover:bg-red-600 transition-colors duration-200"
+                className="flex-1 px-3 py-2 text-sm font-medium text-white bg-rose-600 rounded-md hover:bg-rose-700 transition-colors duration-200"
               >
-                {t('confirm') || '确定'}
+                {t('confirm')}
               </button>
             </div>
           </div>

@@ -39,12 +39,61 @@ body {
   background: #94a3b8;
 }
 
-/* 动画工具类 */
+/* 键盘可达：所有可交互元素统一 focus-visible 轮廓（AA 对比度 #4338ca） */
+:where(button, [role='button'], a, input, select, textarea, summary):focus-visible {
+  outline: 2px solid #4338ca;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 隐藏滚动条但保留滚动能力（替代未定义的 no-scrollbar 工具类） */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* 动画工具类：本地实现，避免依赖未安装的 tailwindcss-animate 插件 */
 .animate-in {
   animation: fadeIn 0.2s ease-out;
+}
+
+.fade-in {
+  animation: fadeIn 0.2s ease-out;
+}
+
+.slide-in-from-right,
+.slide-in-from-right-full {
+  animation: slideInRight 0.2s ease-out;
+}
+
+.slide-in-from-bottom {
+  animation: slideInBottom 0.2s ease-out;
+}
+
+.zoom-in-95 {
+  animation: zoomIn95 0.2s ease-out;
 }
 
 @keyframes fadeIn {
   from { opacity: 0; transform: translateY(2px); }
   to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideInRight {
+  from { opacity: 0; transform: translateX(16px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes slideInBottom {
+  from { opacity: 0; transform: translateY(16px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes zoomIn95 {
+  from { opacity: 0; transform: scale(0.95); }
+  to { opacity: 1; transform: scale(1); }
 }

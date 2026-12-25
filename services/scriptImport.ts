@@ -1,37 +1,38 @@
 import { UserScript, GitHubContent } from '../types';
 import { validateScriptCode, generateUniqueId } from '../utils/helpers';
-import { parseScriptMetadata, hasValidMetadata } from '../utils/metadata';
+import { parseScriptMetadata, hasValidMetadata, normalizeRunAt } from '../utils/metadata';
 import { fromBase64, getFileContent } from './githubRepo';
+import { APP_CONFIG } from '../config/appConfig';
 
-const MAX_SCRIPT_SIZE = 1024 * 1024;
-const VALID_SCRIPT_EXTENSIONS = ['.js', '.ts', '.mjs'];
+const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
+const VALID_SCRIPT_EXTENSIONS: readonly string[] = APP_CONFIG.SCRIPT.VALID_EXTENSIONS;
 
 export const validateScriptFormat = (
   code: string,
   filename?: string
 ): { valid: boolean; error?: string } => {
   if (!code || typeof code !== 'string') {
-    return { valid: false, error: '脚本内容不能为空' };
+    return { valid: false, error: 'scriptErrEmpty' };
   }
 
   if (code.length > MAX_SCRIPT_SIZE) {
-    return { valid: false, error: `脚本大小超过限制 (最大 ${MAX_SCRIPT_SIZE / 1024 / 1024}MB)` };
+    return { valid: false, error: 'scriptErrTooLarge' };
   }
 
   if (!hasValidMetadata(code)) {
-    return { valid: false, error: '缺少有效的 UserScript 头部 (// ==UserScript== ... // ==/UserScript==)' };
+    return { valid: false, error: 'scriptErrMetadata' };
   }
 
   if (filename) {
     const extension = filename.toLowerCase().substring(filename.lastIndexOf('.'));
     if (!VALID_SCRIPT_EXTENSIONS.includes(extension)) {
-      return { valid: false, error: `不支持的文件扩展名: ${extension}。支持的扩展名: ${VALID_SCRIPT_EXTENSIONS.join(', ')}` };
+      return { valid: false, error: 'scriptErrExtension' };
     }
   }
 
   const codeValidation = validateScriptCode(code, MAX_SCRIPT_SIZE);
   if (!codeValidation.valid) {
-    return { valid: false, error: codeValidation.error };
+    return { valid: false, error: 'scriptErrInvalidCode' };
   }
 
   return { valid: true };
@@ -43,7 +44,7 @@ export const importScriptToLocal = async (
   skipAutoSync: boolean = false
 ): Promise<UserScript> => {
   if (!code || typeof code !== 'string') {
-    throw new Error('脚本内容不能为空');
+    throw new Error('scriptErrEmpty');
   }
 
   const validation = validateScriptFormat(code, filename);
@@ -56,36 +57,40 @@ export const importScriptToLocal = async (
   const scripts = await (await import('./scriptService')).getScripts();
   
   const existingScript = scripts.find(s => s.name === metadata.name);
+
+  // @include 存在时不回退到 *://*/*，否则只声明 @include 的脚本会变成全站运行
+  const hasIncludeRules = metadata.include.length > 0;
+  const match = metadata.match.length > 0
+    ? metadata.match
+    : (hasIncludeRules ? [] : existingScript?.match || ['*://*/*']);
   
   const script: UserScript = {
     id: existingScript?.id || generateUniqueId(),
-    name: metadata.name || '无标题脚本',
+    name: metadata.name || 'Untitled script',
     description: metadata.description || existingScript?.description || '',
     version: metadata.version || existingScript?.version || '0.1',
-    match: metadata.match.length > 0 ? metadata.match : existingScript?.match || ['*://*/*'],
+    match,
     exclude: metadata.exclude.length > 0 ? metadata.exclude : existingScript?.exclude || [],
     code: code,
     enabled: existingScript?.enabled ?? true,
-    runAt: normalizeRunAt(metadata.runAt) || existingScript?.runAt || 'document-idle',
+    runAt: metadata.runAt ? normalizeRunAt(metadata.runAt) : existingScript?.runAt || 'document-idle',
     updatedAt: Date.now(),
-    history: existingScript?.history || []
+    history: existingScript?.history || [],
+    namespace: metadata.namespace || existingScript?.namespace,
+    include: metadata.include.length > 0 ? metadata.include : existingScript?.include,
+    excludeMatch: metadata.excludeMatch.length > 0 ? metadata.excludeMatch : existingScript?.excludeMatch,
+    grant: metadata.grant.length > 0 ? metadata.grant : existingScript?.grant,
+    require: metadata.require.length > 0 ? metadata.require : existingScript?.require,
+    resource: metadata.resource.length > 0 ? metadata.resource : existingScript?.resource,
+    connect: metadata.connect.length > 0 ? metadata.connect : existingScript?.connect,
+    noFrames: metadata.noFrames || existingScript?.noFrames || false,
+    icon: metadata.icon || existingScript?.icon,
+    homepage: metadata.homepage || existingScript?.homepage
   };
 
   await (await import('./scriptService')).saveScript(script, skipAutoSync);
 
   return script;
-};
-
-const normalizeRunAt = (
-  runAt?: string
-): 'document-start' | 'document-end' | 'document-idle' => {
-  const validRunAtValues = ['document-start', 'document-end', 'document-idle'] as const;
-  
-  if (runAt && validRunAtValues.includes(runAt as typeof validRunAtValues[number])) {
-    return runAt as typeof validRunAtValues[number];
-  }
-  
-  return 'document-idle';
 };
 
 export const decodeGitHubContent = (content: string, encoding?: string): string => {
@@ -133,7 +138,7 @@ export const importScriptsFromGitHub = async (
         const fetched = await getFileContent(file.path);
         if (!fetched) {
           result.skipped++;
-          result.errors.push(`${file.name}: 无法获取文件内容`);
+          result.errors.push(`${file.name}: scriptErrDownloadFailed`);
           continue;
         }
         code = fetched;
@@ -141,7 +146,7 @@ export const importScriptsFromGitHub = async (
 
       if (!code) {
         result.skipped++;
-        result.errors.push(`${file.name}: 文件内容为空`);
+        result.errors.push(`${file.name}: scriptErrEmptyFile`);
         continue;
       }
 

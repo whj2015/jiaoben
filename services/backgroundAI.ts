@@ -1,5 +1,13 @@
-import { AIGenerationStatus } from '../types';
-import { generateScriptWithAI } from './geminiService';
+import { AIGenerationStatus, AIGenerationTask } from '../types';
+import { generateScriptWithAI } from './ai';
+import {
+  createGenerationTask,
+  markTaskCancelled,
+  markTaskCompleted,
+  markTaskFailed,
+  setTaskProgress,
+  toGenerationStatus
+} from './ai/task';
 import { stripMarkdownCodeFences } from '../utils/aiCode';
 
 const isExtensionRuntime =
@@ -7,21 +15,13 @@ const isExtensionRuntime =
   typeof chrome.runtime !== 'undefined' &&
   typeof chrome.runtime.sendMessage === 'function';
 
-let webTask: AIGenerationStatus | null = null;
+let webTask: AIGenerationTask | null = null;
 let webGenerationCancelled = false;
 let webAbortController: AbortController | null = null;
 let webRawOutput = '';
 
 function getWebStatus(): AIGenerationStatus {
-  if (!webTask) {
-    return {
-      isGenerating: false,
-      scriptId: null,
-      scriptName: '',
-      progress: ''
-    };
-  }
-  return { ...webTask };
+  return toGenerationStatus(webTask);
 }
 
 async function sendMessage<T>(type: string, payload?: unknown): Promise<T> {
@@ -53,20 +53,14 @@ export async function startAIGeneration(
     });
   }
 
-  if (webTask?.isGenerating) {
+  if (webTask?.status === 'generating') {
     return getWebStatus();
   }
 
   webGenerationCancelled = false;
   webRawOutput = '';
   webAbortController = new AbortController();
-  webTask = {
-    isGenerating: true,
-    scriptId,
-    scriptName,
-    progress: 'AI 正在生成...',
-    generatedCode: ''
-  };
+  webTask = createGenerationTask({ scriptId, scriptName, requirement, currentCode, contextUrl });
 
   const controller = webAbortController;
 
@@ -75,9 +69,8 @@ export async function startAIGeneration(
     (chunk) => {
       if (webGenerationCancelled || !webTask) return;
       webRawOutput += chunk;
-      const cleaned = stripMarkdownCodeFences(webRawOutput);
-      webTask.generatedCode = cleaned;
-      webTask.progress = `AI 正在生成... (${cleaned.split('\n').length} 行)`;
+      webTask.generatedCode = stripMarkdownCodeFences(webRawOutput);
+      setTaskProgress(webTask);
     },
     currentCode,
     contextUrl,
@@ -85,9 +78,7 @@ export async function startAIGeneration(
   )
     .then(() => {
       if (!webGenerationCancelled && webTask) {
-        webTask.generatedCode = stripMarkdownCodeFences(webRawOutput);
-        webTask.isGenerating = false;
-        webTask.progress = '生成完成';
+        markTaskCompleted(webTask);
       }
     })
     .catch((error: unknown) => {
@@ -95,10 +86,7 @@ export async function startAIGeneration(
         return;
       }
       if (webTask) {
-        const message = error instanceof Error ? error.message : String(error);
-        webTask.isGenerating = false;
-        webTask.error = message === 'MISSING_API_KEY' ? 'MISSING_API_KEY' : message;
-        webTask.progress = '生成失败';
+        markTaskFailed(webTask, error);
       }
     })
     .finally(() => {
@@ -127,9 +115,7 @@ export async function cancelAIGeneration(): Promise<AIGenerationStatus> {
     webAbortController = null;
   }
   if (webTask) {
-    webTask.isGenerating = false;
-    webTask.error = '用户取消';
-    webTask.progress = '已取消';
+    markTaskCancelled(webTask);
   }
   return getWebStatus();
 }
@@ -139,7 +125,7 @@ export async function completeAIGeneration(): Promise<AIGenerationStatus> {
     return sendMessage<AIGenerationStatus>('AI_GENERATE_COMPLETE');
   }
   const status = getWebStatus();
-  if (webTask && !webTask.isGenerating) {
+  if (webTask && webTask.status !== 'generating') {
     webTask = null;
     webRawOutput = '';
   }

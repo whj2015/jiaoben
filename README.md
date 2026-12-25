@@ -10,7 +10,7 @@
 
 <p align="center">
   <b>EdgeGenius</b> 是一个现代化的、集成了 AI 辅助编程功能的 Tampermonkey 风格用户脚本管理器。
-  它允许用户管理、编辑和运行自定义 JavaScript 脚本，并利用 Google Gemini 和 DeepSeek 等先进 AI 模型自动生成或优化脚本代码。
+  它允许用户管理、编辑和运行自定义 JavaScript 脚本，并利用 DeepSeek 与自定义 OpenAI 兼容接口等 AI 模型自动生成或优化脚本代码。
 </p>
 
 ---
@@ -24,7 +24,7 @@
 | **自然语言生成** | 只需描述需求，AI 即可自动编写完整的用户脚本 |
 | **智能修改** | 支持在现有代码基础上进行增量修改，保留原有功能 |
 | **上下文感知** | AI 能感知当前浏览的网页 URL，生成针对特定站点的代码 |
-| **多模型支持** | 内置支持 Google Gemini (`gemini-helium`)、DeepSeek 与自定义 OpenAI 兼容接口 |
+| **多模型支持** | 内置支持 DeepSeek 与自定义 OpenAI 兼容接口 |
 | **流式输出** | 支持流式响应，实时显示 AI 生成的代码并提供差异审核 |
 
 ### ☁️ GitHub 云同步
@@ -37,7 +37,7 @@
 ### 📜 强大的脚本管理
 
 - **全功能编辑器**：内置代码编辑器，支持行号、自动缩进、安全检测与快捷键
-- **标准 API 支持**：支持 `GM_setValue`, `GM_getValue`, `GM_log`, `GM_xmlhttpRequest` 等常用 API
+- **Tampermonkey 兼容**：支持 `@require` / `@resource` / `@connect` 等元数据指令与完整 GM API 家族，常见 `.user.js` 脚本可直接导入运行（详见下方兼容性说明）
 - **沙盒执行**：脚本在隔离环境中运行 (IIFE)，互不干扰
 - **版本控制**：自动保存脚本历史版本，随时对比与回滚
 
@@ -111,8 +111,10 @@
 
 ### AI 功能配置
 
-- **Google Gemini**：通过服务端 `server.ts` 读取环境变量 `GEMINI_API_KEY` 自动代理调用（在 `.env` 或部署平台的 Secrets 中配置即可）。
-- **DeepSeek / 自定义模型**：打开 **设置 (Settings)** 页面，选择对应提供商并填入 API Key。
+- **DeepSeek（默认）**：打开 **设置 (Settings)** 页面，选择 DeepSeek 并填入 API Key；首次使用必须配置，否则生成会提示缺少 Key。
+- **自定义模型**：选择自定义提供商，填写 OpenAI 兼容的接口地址、API Key 与模型名。
+
+> 4.0.0 起已移除 Google Gemini 支持；旧版本保存过 GOOGLE provider 的用户会自动回退到 DeepSeek，并提示需要重新配置 API Key。
 
 | 提供商 | 获取地址 |
 |--------|----------|
@@ -155,6 +157,9 @@
 ## 💻 开发命令
 
 ```bash
+# 按 lock 文件安装依赖 (CI 使用)
+npm ci
+
 # 启动开发服务器 (带热更新)
 npm run dev
 
@@ -164,14 +169,23 @@ npm run build
 # 预览构建结果
 npm run preview
 
+# 类型检查 (tsc --noEmit)
+npm run typecheck
+
 # 运行单元测试
 npm run test
+
+# 单次运行单元测试 (CI 使用)
+npm run test:ci
 
 # 运行测试并生成覆盖率报告
 npm run test:coverage
 
 # 启动测试 UI 界面
 npm run test:ui
+
+# 一次性执行类型检查 + 单次测试 + 构建
+npm run verify
 ```
 
 ---
@@ -190,7 +204,7 @@ jiaoben/
 │   └── ErrorBoundary.tsx   # 错误边界
 ├── services/               # 业务逻辑服务
 │   ├── scriptService.ts    # 脚本管理服务
-│   ├── geminiService.ts    # AI 服务 (Gemini 服务端代理/DeepSeek/Custom)
+│   ├── ai/                 # AI 能力（prompt / SSE 解析 / provider 适配 / 任务状态机）
 │   ├── backgroundAI.ts     # 后台 AI 处理服务
 │   ├── githubAuth.ts       # GitHub 认证服务
 │   ├── githubRepo.ts       # GitHub 仓库操作服务
@@ -216,7 +230,7 @@ jiaoben/
 │   ├── ja/                # 日本語
 │   └── es/                # Español
 ├── icons/                  # 扩展图标 (PNG)
-├── server.ts              # Express 服务端 (Gemini API 代理与静态托管)
+├── server.ts              # Express 服务端 (本地预览 / 静态托管)
 ├── types.ts               # TypeScript 类型定义
 ├── App.tsx                # 主应用组件
 ├── background.ts          # 后台脚本 (Service Worker)
@@ -229,16 +243,58 @@ jiaoben/
 
 ---
 
-## 🔧 支持的 API
+## 🔧 Tampermonkey 兼容性
 
-EdgeGenius 支持以下 Tampermonkey/Greasemonkey 标准 API：
+EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容层，常见 `.user.js` 脚本可直接导入使用。
+
+### 支持的元数据指令
+
+| 指令 | 说明 |
+|------|------|
+| `@name` / `@name:xx` | 脚本名，支持本地化（默认优先中文） |
+| `@namespace` / `@version` / `@description` / `@author` | 基础信息 |
+| `@match` / `@include` | 匹配规则，支持 match pattern、glob 与 `/正则/` |
+| `@exclude` / `@exclude-match` | 排除规则，优先级高于匹配规则 |
+| `@grant` | 声明 GM API 权限（`GM_xmlhttpRequest` 为跨域请求的必要声明） |
+| `@require` | 外部库，注册时预取并按声明顺序内联执行 |
+| `@resource` | 静态资源，提供 `GM_getResourceText` / `GM_getResourceURL` |
+| `@connect` | 跨域目标域白名单；声明后未列出的域名会被拒绝 |
+| `@run-at` | `document-start` / `document-end` / `document-idle`，`document-body` 降级为 `document-end` |
+| `@noframes` | 只在顶层页面运行 |
+| `@icon` / `@homepage` / `@supportURL` / `@updateURL` / `@downloadURL` / `@license` | 解析并保留展示信息 |
+
+### 支持的 API
 
 | API | 说明 |
 |-----|------|
-| `GM_setValue(name, value)` | 存储数据到本地 |
-| `GM_getValue(name, defaultValue)` | 读取本地存储的数据 |
-| `GM_log(message)` | 输出日志到控制台 |
-| `GM_xmlhttpRequest(details)` | 发起跨域 HTTP 请求 |
+| `GM_info` | 脚本与运行环境信息（`scriptHandler` 为 `EdgeGenius`） |
+| `GM_getValue` / `GM_setValue` / `GM_deleteValue` / `GM_listValues` | 按脚本隔离的本地存储 |
+| `GM_addValueChangeListener` / `GM_removeValueChangeListener` | 值变更监听（同源跨标签页通过 `storage` 事件同步） |
+| `GM_xmlhttpRequest` / `GM.xmlHttpRequest` | 跨域请求，支持超时、取消、`responseType`（text/json/arraybuffer/blob） |
+| `GM_log` | 输出到控制台与扩展日志 |
+| `GM_addStyle` / `GM_addElement` | 注入样式与元素 |
+| `GM_openInTab` / `GM_setClipboard` / `GM_notification` | 页面交互能力 |
+| `GM_registerMenuCommand` / `GM_unregisterMenuCommand` | 注册菜单命令（当前仅登记，暂无菜单 UI） |
+| `GM_getResourceText` / `GM_getResourceURL` | 读取 `@resource` |
+| `GM_download` | 下载远程资源到本地 |
+| `GM.*` | 上述 API 的 Promise 版本（`getValue`、`setValue`、`xmlHttpRequest`、`notification` 等） |
+| `unsafeWindow` | 指向 `window`（脚本实际运行在隔离上下文） |
+
+### 安全边界
+
+- `GM_xmlhttpRequest` 采用「脚本实例 token + 一次性 nonce」调用链：token 由 background 在注册脚本时生成并写入包装代码，页面读不到；每次请求附带一次性 nonce，background 校验 token、nonce、脚本是否启用且匹配当前页面、是否 `@grant GM_xmlhttpRequest`、`@connect` 是否允许目标域，任一不满足即拒绝。
+- `@require` / `@resource` 在注册阶段预取并内联，运行时不需要 `eval`，也不会放宽 manifest CSP。
+- manifest 权限与 v3.5.0 保持一致（未新增权限）。
+
+### 已知差异
+
+- `GM_addValueChangeListener` 的跨域同步未实现，跨站点共享数据仍是按 origin 隔离的 `localStorage`。
+- `@run-at context-menu` 无对应时机，按 `document-idle` 处理；`@sandbox`、`GM_cookie` 未实现。
+- 未声明 `@match` / `@include` 的脚本仍按 `*://*/*` 运行（沿用旧版本行为），而 Tampermonkey 不会运行此类脚本。
+- `@grant` 仅用于 `GM_xmlhttpRequest` 的授权判定，其余 GM API 始终注入（与 Tampermonkey 的 `@grant none` 隐藏行为不同）。
+- `GM_registerMenuCommand` 只登记命令，扩展暂未提供命令菜单入口。
+- 严格 CSP 站点（如 github.com）上，未开启「用户脚本」权限时的 `executeScript` 回退注入会被页面 CSP 拦截（内联 `<script>` 无法执行）；开启原生 `userScripts` 后整页加载不受影响，且 SPA 路由变化不再触发内联重注入（v3.6.2 起）。
+- 使用 `executeScript` 回退注入时脚本运行在页面主世界（MAIN），隔离性弱于 `chrome.userScripts`，建议在扩展详情页启用「用户脚本」权限。
 
 ---
 
@@ -282,8 +338,7 @@ npm run test:ui
 ## 🙏 致谢
 
 - [Tampermonkey](https://www.tampermonkey.net/) - 用户脚本管理器的先驱
-- [Google Gemini](https://deepmind.google/technologies/gemini/) - AI 能力支持
-- [DeepSeek](https://www.deepseek.com/) - 备选 AI 模型
+- [DeepSeek](https://www.deepseek.com/) - AI 能力支持
 - [React](https://react.dev/) - 前端框架
 - [Vite](https://vitejs.dev/) - 构建工具
 - [TailwindCSS](https://tailwindcss.com/) - 样式方案

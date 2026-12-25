@@ -1,0 +1,111 @@
+import { describe, it, expect } from 'vitest';
+import {
+  appendTaskChunk,
+  createGenerationTask,
+  markTaskCancelled,
+  markTaskCompleted,
+  markTaskFailed,
+  markTaskTimedOut,
+  toGenerationStatus
+} from '../services/ai/task';
+
+function createTask(now = 1000) {
+  return createGenerationTask({
+    scriptId: 'script-1',
+    scriptName: 'Demo',
+    requirement: 'do something',
+    currentCode: undefined,
+    contextUrl: 'https://example.com',
+    now
+  });
+}
+
+describe('AI generation task state machine', () => {
+  it('creates a generating task with defaults', () => {
+    const task = createTask(1000);
+
+    expect(task.status).toBe('generating');
+    expect(task.generatedCode).toBe('');
+    expect(task.progressKey).toBe('aiGeneratingProgress');
+    expect(task.startTime).toBe(1000);
+    expect(task.contextUrl).toBe('https://example.com');
+  });
+
+  it('appends chunks and reports progress by line count', () => {
+    const task = createTask();
+    appendTaskChunk(task, 'line1\n');
+    appendTaskChunk(task, 'line2');
+
+    expect(task.generatedCode).toBe('line1\nline2');
+    expect(task.progressKey).toBe('aiGeneratingProgress');
+    expect(task.progressMeta).toBe(2);
+  });
+
+  it('strips markdown fences when completing', () => {
+    const task = createTask();
+    appendTaskChunk(task, '```javascript\n// ==UserScript==\nconst a = 1;\n```');
+
+    markTaskCompleted(task);
+
+    expect(task.status).toBe('completed');
+    expect(task.progressKey).toBe('aiGenerateComplete');
+    expect(task.generatedCode).toBe('// ==UserScript==\nconst a = 1;');
+  });
+
+  it('keeps MISSING_API_KEY as a stable error code', () => {
+    const task = createTask();
+    markTaskFailed(task, new Error('MISSING_API_KEY'));
+
+    expect(task.status).toBe('error');
+    expect(task.error).toBe('MISSING_API_KEY');
+    expect(task.progressKey).toBe('aiGenerateFailed');
+  });
+
+  it('stores other failure messages verbatim', () => {
+    const task = createTask();
+    markTaskFailed(task, new Error('network down'));
+
+    expect(task.error).toBe('network down');
+  });
+
+  it('marks cancellation with the existing wording', () => {
+    const task = createTask();
+    markTaskCancelled(task);
+
+    expect(task.status).toBe('error');
+    expect(task.error).toBe('USER_CANCELLED');
+    expect(task.progressKey).toBe('aiGenerateCancelled');
+  });
+
+  it('detects stale generating tasks only', () => {
+    const task = createTask(1000);
+    expect(markTaskTimedOut(task, 500, 1400)).toBe(false);
+    expect(task.status).toBe('generating');
+
+    expect(markTaskTimedOut(task, 500, 1600)).toBe(true);
+    expect(task.status).toBe('error');
+    expect(task.error).toBe('AI_TIMEOUT');
+
+    expect(markTaskTimedOut(task, 500, 5000)).toBe(false);
+  });
+
+  it('maps tasks to the public status shape', () => {
+    expect(toGenerationStatus(null)).toEqual({
+      isGenerating: false,
+      scriptId: null,
+      scriptName: '',
+      progress: '',
+      generatedCode: ''
+    });
+
+    const task = createTask();
+    appendTaskChunk(task, 'abc');
+
+    expect(toGenerationStatus(task)).toMatchObject({
+      isGenerating: true,
+      scriptId: 'script-1',
+      scriptName: 'Demo',
+      generatedCode: 'abc'
+    });
+  });
+});

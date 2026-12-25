@@ -2,12 +2,18 @@ import { GitHubRepo, GitHubContent, GitHubFileCommit, UserScript } from '../type
 import { getGitHubSession } from './githubAuth';
 import { getScripts } from './scriptService';
 import { createGitHubError, createRateLimitError, createAuthError } from '../utils/errors';
+import { APP_CONFIG } from '../config/appConfig';
 
-const GITHUB_API_BASE = 'https://api.github.com';
-const USER_AGENT = 'EdgeGenius/1.0';
+const GITHUB_API_BASE = APP_CONFIG.GITHUB.API_BASE;
+const USER_AGENT = APP_CONFIG.GITHUB.USER_AGENT;
 
-const DEFAULT_REPO_NAME = 'jiaoben-scripts';
-const DEFAULT_REPO_DESCRIPTION = 'Jiaoben 插件脚本同步仓库';
+const DEFAULT_REPO_NAME = APP_CONFIG.GITHUB.DEFAULT_REPO_NAME;
+const DEFAULT_REPO_DESCRIPTION = APP_CONFIG.GITHUB.DEFAULT_REPO_DESCRIPTION;
+
+/** 脚本名 → 仓库文件名，上传/删除/存在性检查共用同一套清洗规则 */
+export function toScriptFileName(name: string): string {
+  return `${name.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
+}
 
 let configuredRepoName: string = DEFAULT_REPO_NAME;
 
@@ -334,7 +340,7 @@ export async function uploadAllScripts(
     const repoName = repo || getScriptRepoName();
 
     const uploadSingleScriptWithRetry = async (script: typeof scripts[0]): Promise<{ success: boolean; error?: string }> => {
-      const fileName = `${script.name.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
+      const fileName = toScriptFileName(script.name);
       const path = fileName;
 
       const getExistingFileSha = async (): Promise<string | null> => {
@@ -505,7 +511,7 @@ export async function uploadSingleScript(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    const fileName = `${script.name.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
+    const fileName = toScriptFileName(script.name);
     const path = fileName;
 
     const getExistingFileSha = async (): Promise<string | null> => {
@@ -589,7 +595,7 @@ export async function checkScriptExistsInRepo(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    const fileName = `${scriptName.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
+    const fileName = toScriptFileName(scriptName);
     const path = fileName;
 
     const response = await fetch(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
@@ -623,7 +629,7 @@ export async function deleteScriptFromRepo(
     const repoOwner = owner || await getOwner();
     const repoName = repo || getScriptRepoName();
 
-    const fileName = `${scriptName.replace(/[^a-zA-Z0-9_\-\u4e00-\u9fa5]/g, '_')}.user.js`;
+    const fileName = toScriptFileName(scriptName);
     const path = fileName;
 
     const checkResult = await checkScriptExistsInRepo(scriptName, owner, repo);
