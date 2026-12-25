@@ -18,7 +18,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
   const renderCancelButton = () => {
     if (!onClose) return null;
     return (
-      <button
+      <button type="button"
         onClick={onClose}
         className="px-4 py-2 border border-slate-200 text-xs font-medium text-slate-600 rounded-lg hover:bg-slate-50 transition-colors"
       >
@@ -141,7 +141,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
         {(onRetry || onClose) && (
           <div className="flex items-center gap-2 pt-1">
             {onRetry && (
-              <button
+              <button type="button"
                 onClick={onRetry}
                 className="flex-1 flex items-center justify-center gap-1.5 py-2 bg-indigo-600 text-white text-xs font-medium rounded-lg hover:bg-indigo-700 transition-colors"
               >
@@ -150,7 +150,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
               </button>
             )}
             {onClose && (
-              <button
+              <button type="button"
                 onClick={onClose}
                 className="flex-1 py-2 border border-slate-200 text-xs font-medium text-slate-600 rounded-lg hover:bg-slate-50 transition-colors"
               >
@@ -175,7 +175,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
         )}
       </div>
       {onRetry && (
-        <button
+        <button type="button"
           onClick={onRetry}
           className="flex items-center gap-2 px-4 py-2 bg-indigo-600 text-white text-xs font-medium rounded-lg hover:bg-indigo-700 transition-colors"
         >
@@ -184,7 +184,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
         </button>
       )}
       {onClose && (
-        <button
+        <button type="button"
           onClick={onClose}
           className="px-4 py-2 border border-slate-200 text-xs font-medium text-slate-600 rounded-lg hover:bg-slate-50 transition-colors"
         >

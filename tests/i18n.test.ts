@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync, readdirSync, statSync } from 'fs';
 import path from 'path';
-import { interpolate, translateGitHubError, translations } from '../utils/i18n';
+import { interpolate, translateError, translateGitHubError, translateMessage, translations } from '../utils/i18n';
 import { AppError, ErrorCodes } from '../utils/errors';
 import { Language } from '../types';
 
@@ -118,6 +118,26 @@ describe('i18n translations', () => {
     expect(translateGitHubError(t, new AppError('x', ErrorCodes.RATE_LIMIT_ERROR))).toBe('gitHubRateLimited');
     expect(translateGitHubError(t, new AppError('x', ErrorCodes.NETWORK_ERROR))).toBe('gitHubNetworkError');
     expect(translateGitHubError(t, new AppError('x', ErrorCodes.TIMEOUT_ERROR))).toBe('gitHubRequestTimeout');
+  });
+
+  it('translateMessage 把服务层错误码与英文错误映射到 i18n key', () => {
+    const t = (key: string) => key;
+    expect(translateMessage(t, 'scriptErrEmpty')).toBe('scriptErrEmpty');
+    expect(translateMessage(t, 'MISSING_API_KEY')).toBe('apiKeyMissing');
+    expect(translateMessage(t, 'Failed to save script')).toBe('failedToSave');
+    expect(translateMessage(t, 'Invalid requirement')).toBe('errInvalidRequirement');
+    expect(translateMessage(t, 'Token is required')).toBe('errTokenRequired');
+    expect(translateMessage(t, 'Too many scripts (max 500)')).toBe('errTooManyScripts');
+    expect(translateMessage(t, 'some raw message')).toBe('some raw message');
+  });
+
+  it('translateError 按 AppError 错误码映射，普通错误回退到文本映射', () => {
+    const t = (key: string) => key;
+    expect(translateError(t, new AppError('x', ErrorCodes.STORAGE_ERROR))).toBe('errStorage');
+    expect(translateError(t, new AppError('x', ErrorCodes.ENCRYPTION_ERROR))).toBe('errEncryptionFailed');
+    expect(translateError(t, new AppError('x', ErrorCodes.AI_API_ERROR))).toBe('errAiApi');
+    expect(translateError(t, new Error('Token is required'))).toBe('errTokenRequired');
+    expect(translateError(t, 'Failed to read file')).toBe('errReadFile');
   });
 
   it('业务代码里通过 t() 引用的 key 必须全部存在', () => {

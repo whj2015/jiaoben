@@ -219,7 +219,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
         <div className="flex justify-between items-center mb-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500">{t('installedScripts')}</h2>
           <div className="flex gap-2">
-            <button 
+            <button type="button" 
               onClick={() => fileInputRef.current?.click()}
               className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors"
               title={t('import')}
@@ -227,7 +227,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
               <Upload size={16} />
               <input ref={fileInputRef} type="file" accept=".js,.json" className="hidden" onChange={handleFileSelect} />
             </button>
-            <button 
+            <button type="button" 
               onClick={() => exportBackup()}
               className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded transition-colors"
               title={t('exportBackup')}
@@ -254,7 +254,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
       {error && (
         <div className="mx-4 mt-3 p-3 bg-rose-50 border border-rose-200 rounded-lg text-rose-700 text-xs">
           {error}
-          <button 
+          <button type="button" 
             onClick={() => setError(null)}
             className="ml-2 text-rose-600 hover:text-rose-800 font-bold"
           >
@@ -329,13 +329,13 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                     {script.description || t('noDescription')}
                   </p>
                 </div>
-                <button 
+                <button type="button" 
                   onClick={(e) => {
                     e.stopPropagation();
                     handleToggle(script.id, script.enabled);
                   }}
                   className={`flex-shrink-0 transition-colors ${script.enabled ? 'text-emerald-700 hover:text-emerald-700' : 'text-slate-500 hover:text-slate-500'}`}
-                  aria-label={script.enabled ? 'Disable script' : 'Enable script'}
+                  aria-label={script.enabled ? t('disableScript') : t('enableScript')}
                 >
                   {script.enabled ? <ToggleRight size={28} /> : <ToggleLeft size={28} />}
                 </button>
@@ -352,7 +352,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                 </div>
                 
                 <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
-                  <button 
+                  <button type="button" 
                     onClick={(e) => {
                       e.stopPropagation();
                       onEdit(script);
@@ -362,7 +362,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                   >
                     <Edit size={16} />
                   </button>
-                  <button 
+                  <button type="button" 
                     onClick={(e) => handleDelete(e, script)}
                     className="p-1.5 text-slate-500 hover:text-rose-600 hover:bg-rose-50 rounded transition-colors"
                     aria-label={t('delete')}

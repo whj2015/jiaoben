@@ -297,6 +297,7 @@ EdgeGenius v3.6.0 起按 Tampermonkey 的语义实现脚本导入与运行兼容
 - `@grant` 仅用于 `GM_xmlhttpRequest` 的授权判定，其余 GM API 始终注入（与 Tampermonkey 的 `@grant none` 隐藏行为不同）。
 - `GM_registerMenuCommand` 只登记命令，扩展暂未提供命令菜单入口。
 - 严格 CSP 站点（如 github.com）上，未开启「用户脚本」权限时的 `executeScript` 回退注入会被页面 CSP 拦截（内联 `<script>` 无法执行）；开启原生 `userScripts` 后整页加载不受影响，且 SPA 路由变化不再触发内联重注入（v3.6.2 起）。
+- 回退注入路径在**同一文档内按脚本 id 去重**（不再按 `脚本 id + URL`）：SPA 路由变化后，当前文档中已注入过的脚本不会重复执行，只有新匹配且尚未注入的脚本会执行一次；整页刷新或新文档会重置去重集合。原生 `userScripts` 生效时 SPA 路由变化由原生 API 负责，同样不做内联回退重注入。
 - 使用 `executeScript` 回退注入时脚本运行在页面主世界（MAIN），隔离性弱于 `chrome.userScripts`，页面可观察包装代码与消息，属已知限制；建议在扩展详情页启用「用户脚本」权限。
 
 ---

@@ -93,9 +93,10 @@
 - **操作步骤**：
   1. 页面内点击进入另一个路由（不整页刷新）。
   2. 浏览器「后退」，再「前进」。
-  3. 统计同一 URL 上的注入次数。
-- **预期结果**：URL 变化后脚本会针对新 URL 再执行；同一 URL 在一次会话内不会重复注入（内部按 `脚本 id + URL` 去重）；后退/前进到已访问 URL 时**不会**再次执行，属于当前实现的已知行为，记录即可。
-  - **3.6.2 起**：原生 `chrome.userScripts` 生效时，SPA 路由变化**不再**做内联回退重注入（避免严格 CSP 站点报错与重复执行），Service Worker 控制台输出 `chrome.userScripts is active; skipping inline fallback re-injection for SPA navigation`；只有权限未开启或原生不可用时才保留 SPA 回退。
+  3. 观察同一文档内该脚本的执行次数；整页刷新后再观察一次。
+- **预期结果**：
+  - **原生 `chrome.userScripts` 生效时**：SPA 路由变化**不做**内联回退重注入（避免严格 CSP 站点报错与重复执行），整页导航由原生 API 负责；Service Worker 控制台输出 `chrome.userScripts is active; skipping inline fallback re-injection for SPA navigation`。
+  - **回退注入路径**（权限未开启或原生不可用）：同一文档内按**脚本 id 去重**，不再按 `脚本 id + URL`；当前文档中已注入过的脚本在 SPA 路由变化/后退/前进后**不会**再次执行，只有新匹配且尚未注入的脚本会执行一次；整页刷新或新文档会重置去重集合，脚本重新注入。
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
 
 ### 2.4 严格 CSP 站点
@@ -409,7 +410,7 @@
 7. **`GM_xmlhttpRequest` 不派发 `onprogress`**：当前只支持 onload/onerror/ontimeout/onabort 与 `responseType`，进度事件不会触发（4.6）。
 8. **`unsafeWindow` 指向隔离上下文的 `window`**：脚本读不到页面主世界自定义的全局变量，与 Tampermonkey 的语义不同。
 9. **Gemini 已移除**：4.0.0 起不再提供服务端 Gemini 代理；旧 GOOGLE provider 会回退为 DeepSeek 并要求配置 Key，属于预期迁移行为，不是缺陷。
-10. **SPA 注入策略**：原生 `chrome.userScripts` 生效时，SPA 路由变化不再重复注入（v3.6.2 起，整页导航由原生 API 负责，SW 控制台会打印跳过原因）；只有原生不可用的回退路径会按「脚本 id + URL」尝试一次，且该路径在严格 CSP 站点可能被拦截。
+10. **SPA 注入策略**：原生 `chrome.userScripts` 生效时，SPA 路由变化不再做内联回退重注入（v3.6.2 起，整页导航由原生 API 负责，SW 控制台会打印跳过原因）；原生不可用时的回退路径在**同一文档内按脚本 id 去重**：已注入过的脚本在 SPA 路由变化后不重复执行，只有新匹配且尚未注入的脚本执行一次，整页刷新会重置去重集合；该回退路径在严格 CSP 站点仍可能被拦截。
 
 ---
 

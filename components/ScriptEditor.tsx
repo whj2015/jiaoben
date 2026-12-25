@@ -221,7 +221,7 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
     >
       <div className="px-3 py-2.5 border-b border-slate-200 bg-white flex justify-between items-center gap-2 z-10">
         <div className="flex items-center gap-2 min-w-0">
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-1 hover:bg-slate-100 rounded-lg transition-colors text-slate-500 shrink-0"
             aria-label={t('close')}
@@ -246,7 +246,7 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
             />
             {t('onlyChanges')}
           </label>
-          <button
+          <button type="button"
             onClick={onAction}
             className={`px-2.5 py-1 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap ${
               actionVariant === 'danger'
@@ -982,7 +982,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       {viewingVersion && (
         <HistoryDiffModal
           title={t('compareChanges')}
-          subtitle={`v${viewingVersion.version} • ${formatTimestamp(viewingVersion.timestamp)}`}
+          subtitle={`v${viewingVersion.version} • ${formatTimestamp(viewingVersion.timestamp, language)}`}
           oldCode={viewingVersion.code}
           newCode={code}
           actionLabel={t('restoreThis')}
@@ -1006,7 +1006,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       {/* Top Toolbar */}
       <div className="px-3 py-2 flex justify-between items-center gap-2 border-b border-slate-200 bg-white z-10 flex-shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <button
+          <button type="button"
             onClick={handleBack}
             className="p-1 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
             aria-label={t('cancel')}
@@ -1033,7 +1033,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
+          <button type="button"
             onClick={() => setShowSecurityPanel((v) => !v)}
             aria-expanded={showSecurityPanel}
             className={`p-1.5 rounded-lg transition-colors ${
@@ -1048,7 +1048,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
               <Shield size={16} />
             )}
           </button>
-          <button
+          <button type="button"
             onClick={handleCopyCode}
             className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
             title={copied ? t('copied') : t('copyCode')}
@@ -1056,7 +1056,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           >
             {copied ? <Check size={16} className="text-emerald-700" /> : <Copy size={16} />}
           </button>
-          <button
+          <button type="button"
             onClick={() => setWordWrap((v) => !v)}
             className={`p-1.5 rounded-lg transition-colors ${
               wordWrap
@@ -1070,7 +1070,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           </button>
           {(initialScript || localScriptId) && (
             <>
-              <button
+              <button type="button"
                 onClick={() => {
                   const tempScript = createScriptFromCode(code, localScriptId);
                   exportScriptFile(tempScript);
@@ -1081,7 +1081,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
               >
                 <Download size={16} />
               </button>
-              <button
+              <button type="button"
                 onClick={() => setShowHistory((v) => !v)}
                 aria-expanded={showHistory}
                 className={`p-1.5 rounded-lg transition-colors ${
@@ -1096,7 +1096,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
               </button>
             </>
           )}
-          <button
+          <button type="button"
             onClick={handleManualSave}
             className="ml-1 bg-indigo-600 text-white px-2.5 py-1.5 rounded-lg text-[13px] font-semibold hover:bg-indigo-700 transition-colors flex items-center gap-1 whitespace-nowrap"
           >
@@ -1112,7 +1112,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           <AlertCircle size={16} className="shrink-0" />
           <span className="truncate flex-1">{error}</span>
           {isMissingKeyError && onOpenSettings && (
-            <button
+            <button type="button"
               onClick={onOpenSettings}
               className="text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-0.5 shrink-0"
             >
@@ -1120,7 +1120,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
               {t('goToSettings')}
             </button>
           )}
-          <button
+          <button type="button"
             onClick={() => {
               setError(null);
               setIsMissingKeyError(false);
@@ -1137,7 +1137,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       <div className="px-3 py-1 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500 flex-shrink-0">
         <div className="flex items-center gap-2 min-w-0 truncate">
           {!displayMeta.hasHeader ? (
-            <button
+            <button type="button"
               onClick={handleInsertHeader}
               className="text-amber-700 hover:text-amber-800 flex items-center gap-1 font-medium"
             >
@@ -1180,7 +1180,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                   ? t('riskMedium')
                   : t('riskLow')}
             </span>
-            <button
+            <button type="button"
               onClick={() => setShowSecurityPanel(false)}
               className="text-slate-500 hover:text-slate-600"
               aria-label={t('close')}
@@ -1261,7 +1261,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           onScroll={handleCodeScroll}
           spellCheck={false}
           maxLength={MAX_SCRIPT_SIZE}
-          aria-label="Script code editor"
+          aria-label={t('scriptCodeEditor')}
         />
       </div>
 
@@ -1279,21 +1279,21 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button
+            <button type="button"
               onClick={() => setViewingAIDiff(true)}
               className="px-2 py-1 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 flex items-center gap-1"
             >
               <Split size={16} />
               {t('aiDiff')}
             </button>
-            <button
+            <button type="button"
               onClick={handleRevertAIReview}
               className="px-2 py-1 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 flex items-center gap-1"
             >
               <Undo2 size={16} />
               {t('aiRevert')}
             </button>
-            <button
+            <button type="button"
               onClick={handleAcceptAIReview}
               className="px-2 py-1 rounded text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 flex items-center gap-1"
             >
@@ -1312,7 +1312,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             {(['new', 'update'] as const).map((mode) => {
               const active = mode === 'update' ? effectiveUpdateMode : !effectiveUpdateMode;
               return (
-                <button
+                <button type="button"
                   key={mode}
                   onClick={() => setManualMode(mode)}
                   disabled={isGenerating}
@@ -1331,7 +1331,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           {!prompt && !isGenerating && !pendingReview && (
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {quickPresets.map((preset) => (
-                <button
+                <button type="button"
                   key={preset.label}
                   onClick={() => {
                     setPrompt(preset.text);
@@ -1374,24 +1374,24 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             disabled={isGenerating}
             maxLength={MAX_PROMPT_LENGTH}
             className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs leading-4 resize-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all max-h-[72px]"
-            aria-label="AI prompt input"
+            aria-label={t('aiPromptInput')}
           />
           {isGenerating ? (
-            <button
+            <button type="button"
               onClick={handleCancelGenerate}
               className="px-2.5 py-1.5 rounded-lg text-[13px] font-semibold text-white bg-rose-600 hover:bg-rose-700 transition-colors flex items-center gap-1 shrink-0 h-[30px]"
-              aria-label="Cancel AI generation"
+              aria-label={t('cancelAIGeneration')}
               title={t('aiStop')}
             >
               <Square size={16} fill="currentColor" />
               <span>{t('aiStop')}</span>
             </button>
           ) : (
-            <button
+            <button type="button"
               onClick={handleAIGenerate}
               disabled={!prompt.trim()}
               className="px-2.5 py-1.5 rounded-lg text-[13px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 transition-colors flex items-center gap-1 shrink-0 h-[30px]"
-              aria-label="Generate with AI"
+              aria-label={t('generateWithAI')}
             >
               <Sparkles size={16} />
               <span>{t('aiGenerate')}</span>
@@ -1418,14 +1418,14 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             </h3>
             <div className="flex items-center gap-1.5">
               {historyList.length > 0 && (
-                <button
+                <button type="button"
                   onClick={handleClearAllHistory}
                   className="text-xs text-rose-600 hover:text-rose-700 font-medium"
                 >
                   {t('clearHistory')}
                 </button>
               )}
-              <button onClick={() => setShowHistory(false)} aria-label={t('close')}>
+              <button type="button" onClick={() => setShowHistory(false)} aria-label={t('close')}>
                 <X size={16} className="text-slate-500 hover:text-slate-600" />
               </button>
             </div>
@@ -1442,7 +1442,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                 >
                   <div className="flex justify-between items-start gap-2">
                     <span className="text-[13px] font-medium text-slate-700 tabular-nums">
-                      {formatTimestamp(ver.timestamp)}
+                      {formatTimestamp(ver.timestamp, language)}
                     </span>
                     <span className="text-xs font-mono text-slate-500">
                       v{ver.version}
@@ -1452,7 +1452,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     <span className="text-xs text-indigo-600 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
                       <Split size={16} /> {t('compareChanges')}
                     </span>
-                    <button
+                    <button type="button"
                       onClick={(e) => handleDeleteVersion(e, ver.timestamp)}
                       className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                       aria-label={t('deleteVersion')}

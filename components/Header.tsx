@@ -26,7 +26,7 @@ const Header: React.FC<HeaderProps> = ({ currentView, setView, gitHubUser, onGit
       
       <div className="flex items-center gap-3">
         <nav className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
-          <button
+          <button type="button"
             onClick={() => setView(ViewState.LIST)}
             aria-current={currentView === ViewState.LIST ? 'page' : undefined}
             className={`flex items-center justify-center w-8 h-8 rounded-md transition-all duration-200 ${
@@ -38,7 +38,7 @@ const Header: React.FC<HeaderProps> = ({ currentView, setView, gitHubUser, onGit
           >
             <ScrollText size={16} strokeWidth={2.5} />
           </button>
-          <button
+          <button type="button"
             onClick={() => setView(ViewState.EDITOR)}
             className={`flex items-center justify-center gap-1 h-8 px-2.5 rounded-md transition-all duration-200 text-xs font-semibold ${
               currentView === ViewState.EDITOR 
@@ -50,7 +50,7 @@ const Header: React.FC<HeaderProps> = ({ currentView, setView, gitHubUser, onGit
             <Plus size={16} strokeWidth={2.5} />
             <span>{t('navNewScript')}</span>
           </button>
-          <button
+          <button type="button"
             onClick={() => setView(ViewState.SETTINGS)}
             aria-current={currentView === ViewState.SETTINGS ? 'page' : undefined}
             className={`flex items-center justify-center w-8 h-8 rounded-md transition-all duration-200 ${

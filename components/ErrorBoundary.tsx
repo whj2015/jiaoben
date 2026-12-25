@@ -107,7 +107,7 @@ const ErrorFallback: React.FC<{
           </details>
         )}
 
-        <button
+        <button type="button"
           onClick={onReset}
           className="w-full flex items-center justify-center gap-2 bg-rose-600 text-white px-6 py-3 rounded-lg font-bold hover:bg-rose-700 transition-colors"
         >

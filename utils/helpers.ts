@@ -1,4 +1,5 @@
 import { APP_CONFIG } from '../config/appConfig';
+import { Language } from '../types';
 export const escapeHtml = (unsafe: string): string => {
   if (!unsafe) return '';
   return unsafe
@@ -41,9 +42,16 @@ export const generateUniqueId = (): string => {
   return Date.now().toString() + Math.random().toString(36).substring(2, 9);
 };
 
-export const formatTimestamp = (timestamp: number): string => {
+const TIMESTAMP_LOCALES: Record<Language, string> = {
+  [Language.ZH_CN]: 'zh-CN',
+  [Language.EN]: 'en-US',
+  [Language.JA]: 'ja-JP',
+  [Language.ES]: 'es-ES'
+};
+
+export const formatTimestamp = (timestamp: number, language: Language = Language.ZH_CN): string => {
   if (!timestamp) return '--/--';
-  return new Date(timestamp).toLocaleString('zh-CN', {
+  return new Date(timestamp).toLocaleString(TIMESTAMP_LOCALES[language] || 'zh-CN', {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',

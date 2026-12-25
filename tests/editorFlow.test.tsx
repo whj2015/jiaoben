@@ -8,7 +8,7 @@ describe('editor guard smoke', () => {
 
     fireEvent.click(await screen.findByTitle('新建'));
 
-    const textarea = await screen.findByLabelText('Script code editor') as HTMLTextAreaElement;
+    const textarea = await screen.findByLabelText('脚本代码编辑器') as HTMLTextAreaElement;
     await waitFor(() => expect(textarea.value).toContain('@match        *://google.com/*'), { timeout: 4000 });
     expect(textarea.value).toContain('@grant        none');
 
@@ -18,7 +18,7 @@ describe('editor guard smoke', () => {
     first.unmount();
     render(<App />);
     fireEvent.click(await screen.findByTitle('新建'));
-    const restored = await screen.findByLabelText('Script code editor') as HTMLTextAreaElement;
+    const restored = await screen.findByLabelText('脚本代码编辑器') as HTMLTextAreaElement;
     await waitFor(() => expect(restored.value).toContain('draft-marker'), { timeout: 4000 });
 
     fireEvent.click(screen.getByTitle('设置'));
@@ -34,7 +34,7 @@ describe('editor guard smoke', () => {
     await waitFor(() => expect(screen.getByText('返回编辑器')).toBeTruthy());
 
     fireEvent.click(screen.getByText('返回编辑器'));
-    const afterDiscard = await screen.findByLabelText('Script code editor') as HTMLTextAreaElement;
+    const afterDiscard = await screen.findByLabelText('脚本代码编辑器') as HTMLTextAreaElement;
     await waitFor(() => expect(afterDiscard.value).toContain('@match        *://google.com/*'), { timeout: 4000 });
     expect(afterDiscard.value).not.toContain('draft-marker');
   }, 30000);

@@ -75,7 +75,7 @@ const AIGenerationIndicator: React.FC<{ onViewScript?: (scriptId: string | null)
             <p className="text-xs text-indigo-200">{status.scriptName}</p>
           </div>
         </div>
-        <button
+        <button type="button"
           onClick={() => onViewScript?.(status.scriptId)}
           className="text-xs bg-white/20 hover:bg-white/30 px-4 py-2 rounded-lg transition-colors font-medium flex items-center gap-1.5"
         >
@@ -103,7 +103,7 @@ const UserScriptsPermissionBanner: React.FC = () => {
         <p className="text-xs font-bold">{t('devModeTitle')}</p>
         <p className="text-[13px] leading-4 mt-0.5">{t('devModeDesc')}</p>
       </div>
-      <button
+      <button type="button"
         onClick={() => setAvailable(hasUserScriptsApi())}
         className="shrink-0 text-[13px] font-medium px-2 py-1 rounded border border-amber-300 bg-white/70 hover:bg-white transition-colors"
       >

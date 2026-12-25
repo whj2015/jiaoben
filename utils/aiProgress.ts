@@ -1,4 +1,5 @@
 import type { AIGenerationStatus } from '../types';
+import { translateMessage } from './i18n';
 
 type Translate = (key: any, params?: Record<string, string>) => string;
 
@@ -25,5 +26,5 @@ export const formatAIError = (t: Translate, status: Pick<AIGenerationStatus, 'er
   if (status.error === 'USER_CANCELLED') return t('aiUserCancelled');
   if (status.error === 'AI_TIMEOUT') return t('aiGenerateTimeout');
   if (status.error === 'MISSING_API_KEY') return t('apiKeyMissing');
-  return status.error;
+  return translateMessage(t, status.error);
 };

@@ -113,7 +113,7 @@ describe('ScriptEditor P2 behaviors', () => {
     await waitFor(() => expect(mocks.saveScript).toHaveBeenCalledTimes(1));
     expect(mocks.saveScript.mock.calls[0][0].code).toContain('// @version      1.0.0');
 
-    const textarea = screen.getByLabelText('Script code editor') as HTMLTextAreaElement;
+    const textarea = screen.getByLabelText('脚本代码编辑器') as HTMLTextAreaElement;
     fireEvent.change(textarea, { target: { value: `${code}console.log(2);` } });
     fireEvent.click(screen.getByRole('button', { name: /已保存|保存/ }));
 
@@ -142,7 +142,7 @@ describe('ScriptEditor P2 behaviors', () => {
 
     renderEditor({ initialScript: makeScript(initialCode) });
 
-    const textarea = await screen.findByLabelText('Script code editor') as HTMLTextAreaElement;
+    const textarea = await screen.findByLabelText('脚本代码编辑器') as HTMLTextAreaElement;
     await waitFor(() => expect(textarea.value).toContain('console.log("draft")'));
     await waitFor(() => expect(mocks.getAIGenerationStatus).toHaveBeenCalled());
     expect(screen.queryByText('AI 已生成修改')).toBeNull();

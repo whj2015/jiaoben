@@ -218,7 +218,52 @@ export const translations = {
     aiGenerateFailed: 'Generation failed',
     aiGenerateCancelled: 'Cancelled',
     aiGenerateTimeout: 'Generation timeout',
-    aiUserCancelled: 'User cancelled'
+    aiUserCancelled: 'User cancelled',
+
+    // Accessibility & UI labels
+    closeNotification: 'Close notification',
+    enableScript: 'Enable script',
+    disableScript: 'Disable script',
+    scriptCodeEditor: 'Script code editor',
+    aiPromptInput: 'AI prompt input',
+    cancelAIGeneration: 'Cancel AI generation',
+    generateWithAI: 'Generate with AI',
+    personalAccessToken: 'Personal Access Token',
+    createToken: 'Create Token',
+    tokenScopeHint: 'Requires repo and user scopes',
+    verifying: 'Verifying...',
+    connectGitHub: 'Connect GitHub',
+
+    // Service error messages
+    unknownError: 'Unknown error',
+    errInvalidScriptName: 'Invalid script name.',
+    errInvalidScriptCode: 'Invalid script code or size exceeds limit.',
+    errTooManyScripts: 'Too many scripts. Delete some scripts and try again.',
+    errDeleteScript: 'Failed to delete script.',
+    errToggleScript: 'Failed to switch script state.',
+    errClearHistory: 'Failed to clear history.',
+    errDeleteVersion: 'Failed to delete version.',
+    errExportScript: 'Failed to export script.',
+    errExportBackup: 'Failed to export backup.',
+    errNoFile: 'No file provided.',
+    errFileTooLarge: 'File too large.',
+    errInvalidFileContent: 'Invalid file content.',
+    errReadFile: 'Failed to read file.',
+    errTokenRequired: 'Token is required.',
+    errCreateRepo: 'Failed to create repository.',
+    errUploadScripts: 'Failed to upload scripts.',
+    errBase64: 'Base64 encode/decode failed.',
+    errEncryptionFailed: 'Encryption failed.',
+    errUnsupportedProvider: 'Unsupported AI provider.',
+    errInvalidRequirement: 'Invalid requirement.',
+    errInvalidMessage: 'Invalid message.',
+    errNoResponseBody: 'No response body.',
+    errCustomUrlProtocol: 'Custom API URL must be http or https.',
+    errStorage: 'Storage operation failed.',
+    errValidation: 'Validation failed.',
+    errAiApi: 'AI request failed.',
+    errScript: 'Script operation failed.',
+    errGitHubApi: 'GitHub request failed.'
   },
   [Language.ZH_CN]: {
     appTitle: 'EdgeGenius - AI脚本管理器',
@@ -430,7 +475,52 @@ export const translations = {
     aiGenerateFailed: '生成失败',
     aiGenerateCancelled: '已取消',
     aiGenerateTimeout: '生成超时',
-    aiUserCancelled: '用户取消'
+    aiUserCancelled: '用户取消',
+
+    // 可访问性与界面文案
+    closeNotification: '关闭通知',
+    enableScript: '启用脚本',
+    disableScript: '禁用脚本',
+    scriptCodeEditor: '脚本代码编辑器',
+    aiPromptInput: 'AI 需求输入',
+    cancelAIGeneration: '取消 AI 生成',
+    generateWithAI: '使用 AI 生成',
+    personalAccessToken: '个人访问令牌',
+    createToken: '创建 Token',
+    tokenScopeHint: '需要勾选 repo 和 user 权限',
+    verifying: '验证中...',
+    connectGitHub: '连接 GitHub',
+
+    // 服务层错误提示
+    unknownError: '未知错误',
+    errInvalidScriptName: '脚本名称无效。',
+    errInvalidScriptCode: '脚本代码无效或大小超过限制。',
+    errTooManyScripts: '脚本数量过多，请删除部分脚本后重试。',
+    errDeleteScript: '删除脚本失败。',
+    errToggleScript: '切换脚本状态失败。',
+    errClearHistory: '清空历史记录失败。',
+    errDeleteVersion: '删除历史版本失败。',
+    errExportScript: '导出脚本失败。',
+    errExportBackup: '导出备份失败。',
+    errNoFile: '未选择文件。',
+    errFileTooLarge: '文件过大。',
+    errInvalidFileContent: '文件内容无效。',
+    errReadFile: '读取文件失败。',
+    errTokenRequired: '请输入 Token。',
+    errCreateRepo: '创建仓库失败。',
+    errUploadScripts: '上传脚本失败。',
+    errBase64: 'Base64 编解码失败。',
+    errEncryptionFailed: '加密失败。',
+    errUnsupportedProvider: '不支持的 AI 提供商。',
+    errInvalidRequirement: '需求内容无效。',
+    errInvalidMessage: '消息内容无效。',
+    errNoResponseBody: '响应内容为空。',
+    errCustomUrlProtocol: '自定义 API 地址必须使用 http 或 https。',
+    errStorage: '存储操作失败。',
+    errValidation: '校验失败。',
+    errAiApi: 'AI 请求失败。',
+    errScript: '脚本操作失败。',
+    errGitHubApi: 'GitHub 请求失败。'
   },
   [Language.JA]: {
     appTitle: 'EdgeGenius - AIスクリプトマネージャー',
@@ -642,7 +732,52 @@ export const translations = {
     aiGenerateFailed: '生成失敗',
     aiGenerateCancelled: 'キャンセル済',
     aiGenerateTimeout: '生成タイムアウト',
-    aiUserCancelled: 'ユーザーがキャンセル'
+    aiUserCancelled: 'ユーザーがキャンセル',
+
+    // アクセシビリティと UI ラベル
+    closeNotification: '通知を閉じる',
+    enableScript: 'スクリプトを有効にする',
+    disableScript: 'スクリプトを無効にする',
+    scriptCodeEditor: 'スクリプトコードエディター',
+    aiPromptInput: 'AI プロンプト入力',
+    cancelAIGeneration: 'AI 生成をキャンセル',
+    generateWithAI: 'AI で生成',
+    personalAccessToken: 'パーソナルアクセストークン',
+    createToken: 'トークンを作成',
+    tokenScopeHint: 'repo と user 権限が必要です',
+    verifying: '確認中...',
+    connectGitHub: 'GitHub に接続',
+
+    // サービスエラーメッセージ
+    unknownError: '不明なエラー',
+    errInvalidScriptName: 'スクリプト名が無効です。',
+    errInvalidScriptCode: 'スクリプトコードが無効か、サイズ上限を超えています。',
+    errTooManyScripts: 'スクリプトが多すぎます。一部を削除して再試行してください。',
+    errDeleteScript: 'スクリプトの削除に失敗しました。',
+    errToggleScript: 'スクリプトの状態切り替えに失敗しました。',
+    errClearHistory: '履歴のクリアに失敗しました。',
+    errDeleteVersion: 'バージョンの削除に失敗しました。',
+    errExportScript: 'スクリプトのエクスポートに失敗しました。',
+    errExportBackup: 'バックアップのエクスポートに失敗しました。',
+    errNoFile: 'ファイルが選択されていません。',
+    errFileTooLarge: 'ファイルが大きすぎます。',
+    errInvalidFileContent: 'ファイルの内容が無効です。',
+    errReadFile: 'ファイルの読み込みに失敗しました。',
+    errTokenRequired: 'Token が必要です。',
+    errCreateRepo: 'リポジトリの作成に失敗しました。',
+    errUploadScripts: 'スクリプトのアップロードに失敗しました。',
+    errBase64: 'Base64 のエンコード/デコードに失敗しました。',
+    errEncryptionFailed: '暗号化に失敗しました。',
+    errUnsupportedProvider: 'サポートされていない AI プロバイダーです。',
+    errInvalidRequirement: '要件が無効です。',
+    errInvalidMessage: 'メッセージが無効です。',
+    errNoResponseBody: 'レスポンスボディがありません。',
+    errCustomUrlProtocol: 'カスタム API URL は http または https である必要があります。',
+    errStorage: 'ストレージ操作に失敗しました。',
+    errValidation: '検証に失敗しました。',
+    errAiApi: 'AI リクエストに失敗しました。',
+    errScript: 'スクリプト操作に失敗しました。',
+    errGitHubApi: 'GitHub リクエストに失敗しました。'
   },
   [Language.ES]: {
     appTitle: 'EdgeGenius - Gestor de Scripts AI',
@@ -854,7 +989,52 @@ export const translations = {
     aiGenerateFailed: 'Generación fallida',
     aiGenerateCancelled: 'Cancelado',
     aiGenerateTimeout: 'Tiempo de espera agotado',
-    aiUserCancelled: 'Usuario canceló'
+    aiUserCancelled: 'Usuario canceló',
+
+    // Accesibilidad y etiquetas de UI
+    closeNotification: 'Cerrar notificación',
+    enableScript: 'Activar script',
+    disableScript: 'Desactivar script',
+    scriptCodeEditor: 'Editor de código del script',
+    aiPromptInput: 'Entrada de prompt de IA',
+    cancelAIGeneration: 'Cancelar generación de IA',
+    generateWithAI: 'Generar con IA',
+    personalAccessToken: 'Token de acceso personal',
+    createToken: 'Crear token',
+    tokenScopeHint: 'Requiere los permisos repo y user',
+    verifying: 'Verificando...',
+    connectGitHub: 'Conectar GitHub',
+
+    // Mensajes de error del servicio
+    unknownError: 'Error desconocido',
+    errInvalidScriptName: 'Nombre de script no válido.',
+    errInvalidScriptCode: 'Código de script no válido o supera el límite de tamaño.',
+    errTooManyScripts: 'Demasiados scripts. Elimina algunos e inténtalo de nuevo.',
+    errDeleteScript: 'No se pudo eliminar el script.',
+    errToggleScript: 'No se pudo cambiar el estado del script.',
+    errClearHistory: 'No se pudo borrar el historial.',
+    errDeleteVersion: 'No se pudo eliminar la versión.',
+    errExportScript: 'No se pudo exportar el script.',
+    errExportBackup: 'No se pudo exportar la copia de seguridad.',
+    errNoFile: 'No se seleccionó ningún archivo.',
+    errFileTooLarge: 'El archivo es demasiado grande.',
+    errInvalidFileContent: 'Contenido de archivo no válido.',
+    errReadFile: 'No se pudo leer el archivo.',
+    errTokenRequired: 'Se requiere un token.',
+    errCreateRepo: 'No se pudo crear el repositorio.',
+    errUploadScripts: 'No se pudieron subir los scripts.',
+    errBase64: 'Error al codificar/decodificar Base64.',
+    errEncryptionFailed: 'Error de cifrado.',
+    errUnsupportedProvider: 'Proveedor de IA no compatible.',
+    errInvalidRequirement: 'Requisito no válido.',
+    errInvalidMessage: 'Mensaje no válido.',
+    errNoResponseBody: 'La respuesta no tiene cuerpo.',
+    errCustomUrlProtocol: 'La URL de API personalizada debe usar http o https.',
+    errStorage: 'Error en la operación de almacenamiento.',
+    errValidation: 'Error de validación.',
+    errAiApi: 'Error en la solicitud de IA.',
+    errScript: 'Error en la operación del script.',
+    errGitHubApi: 'Error en la solicitud a GitHub.'
   }
 };
 
@@ -916,14 +1096,88 @@ export const interpolate = (text: string, params?: Record<string, string>): stri
 export const hasTranslationKey = (key: string): boolean =>
   Object.prototype.hasOwnProperty.call(translations[Language.EN], key);
 
+/** 服务层英文错误文本 → i18n key 的映射，避免把内部报错直接展示给用户。 */
+const SERVICE_ERROR_KEY_MAP: Record<string, keyof Translations> = {
+  'Invalid script name': 'errInvalidScriptName',
+  'Invalid script code or size exceeds limit': 'errInvalidScriptCode',
+  'Maximum number of scripts reached': 'errTooManyScripts',
+  'Failed to save script': 'failedToSave',
+  'Failed to delete script': 'errDeleteScript',
+  'Failed to toggle script': 'errToggleScript',
+  'Failed to clear history': 'errClearHistory',
+  'Failed to delete version': 'errDeleteVersion',
+  'Failed to export script': 'errExportScript',
+  'Failed to export backup': 'errExportBackup',
+  'No file provided': 'errNoFile',
+  'File too large': 'errFileTooLarge',
+  'Invalid file content': 'errInvalidFileContent',
+  'Failed to read file': 'errReadFile',
+  'Token is required': 'errTokenRequired',
+  'Failed to save GitHub session': 'failedToSave',
+  'Failed to encode content to Base64': 'errBase64',
+  'Failed to decode content from Base64': 'errBase64',
+  'Failed to create repository': 'errCreateRepo',
+  'Failed to upload scripts': 'errUploadScripts',
+  'Failed to save DeepSeek key': 'failedToSave',
+  'Failed to save AI provider': 'failedToSave',
+  'Failed to save auto sync setting': 'failedToSave',
+  'Failed to save custom AI config': 'failedToSave',
+  'Failed to save language': 'failedToSave',
+  'Custom API URL must be http or https': 'errCustomUrlProtocol',
+  'Custom API URL must use https (http is only allowed for localhost)': 'customApiUrlInvalid',
+  'MISSING_API_KEY': 'apiKeyMissing',
+  'Unsupported AI provider': 'errUnsupportedProvider',
+  'AI request timeout': 'aiGenerateTimeout',
+  'Invalid requirement': 'errInvalidRequirement',
+  'Invalid message': 'errInvalidMessage',
+  'No response body': 'errNoResponseBody',
+  'Encryption failed': 'errEncryptionFailed',
+  'Unknown error': 'unknownError'
+};
+
+const APP_ERROR_CODE_KEYS: Record<string, keyof Translations> = {
+  [ErrorCodes.AUTH_ERROR]: 'gitHubNotLoggedIn',
+  [ErrorCodes.RATE_LIMIT_ERROR]: 'gitHubRateLimited',
+  [ErrorCodes.NETWORK_ERROR]: 'gitHubNetworkError',
+  [ErrorCodes.TIMEOUT_ERROR]: 'gitHubRequestTimeout',
+  [ErrorCodes.STORAGE_ERROR]: 'errStorage',
+  [ErrorCodes.VALIDATION_ERROR]: 'errValidation',
+  [ErrorCodes.ENCRYPTION_ERROR]: 'errEncryptionFailed',
+  [ErrorCodes.AI_API_ERROR]: 'errAiApi',
+  [ErrorCodes.SCRIPT_ERROR]: 'errScript',
+  [ErrorCodes.GITHUB_API_ERROR]: 'errGitHubApi',
+  [ErrorCodes.UNKNOWN_ERROR]: 'unknownError'
+};
+
 /**
- * 服务层返回的可能是 i18n key（如 scriptErrEmpty），也可能是普通错误文本。
- * 表现层用它做一次安全翻译，避免把 key 直接展示给用户。
+ * 服务层返回的可能是 i18n key（如 scriptErrEmpty）、错误码（如 MISSING_API_KEY）
+ * 或英文错误文本；表现层用它统一映射到本地化文案。
  */
 export const translateMessage = (
   t: (key: any, params?: Record<string, string>) => string,
   value: string
-): string => (value && hasTranslationKey(value) ? t(value) : value);
+): string => {
+  if (!value) return value;
+  if (hasTranslationKey(value)) return t(value);
+  const mappedKey = SERVICE_ERROR_KEY_MAP[value];
+  if (mappedKey) return t(mappedKey);
+  if (/^Too many scripts \(max \d+\)$/.test(value)) return t('errTooManyScripts');
+  return value;
+};
+
+/** 结构化 AppError 按错误码映射，普通错误回退到文本映射。 */
+export const translateError = (
+  t: (key: any, params?: Record<string, string>) => string,
+  error: unknown
+): string => {
+  if (error instanceof AppError) {
+    const mappedKey = APP_ERROR_CODE_KEYS[error.code];
+    if (mappedKey) return t(mappedKey);
+    return translateMessage(t, error.message);
+  }
+  const message = error instanceof Error ? error.message : String(error);
+  return translateMessage(t, message);
+};
 
 /** 把 GitHub 服务层的结构化错误映射为可区分的本地化提示。 */
 export const translateGitHubError = (

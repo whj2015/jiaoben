@@ -55,6 +55,7 @@ const ToastItem: React.FC<{
   toast: ToastMessage;
   onClose: (id: string) => void;
 }> = ({ toast, onClose }) => {
+  const { t } = useTranslation();
   const bgColors = {
     success: 'bg-emerald-50 border-emerald-200',
     error: 'bg-rose-50 border-rose-200',
@@ -69,10 +70,10 @@ const ToastItem: React.FC<{
     >
       <ToastIcon type={toast.type} />
       <span className="text-sm text-slate-700 flex-1">{toast.message}</span>
-      <button
+      <button type="button"
         onClick={() => onClose(toast.id)}
         className="text-slate-500 hover:text-slate-700 transition-colors"
-        aria-label="Close notification"
+        aria-label={t('closeNotification')}
       >
         <X size={16} />
       </button>
@@ -111,6 +112,7 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
   const [optionChecked, setOptionChecked] = useState(false);
   const { t } = useTranslation();
   const confirmButtonRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -130,6 +132,32 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
         event.preventDefault();
         onCancel?.();
         onClose();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const dialog = dialogRef.current;
+        if (!dialog) return;
+        const focusable = Array.from(
+          dialog.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((element) => element.getAttribute('aria-hidden') !== 'true');
+        if (focusable.length === 0) {
+          event.preventDefault();
+          return;
+        }
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement as HTMLElement | null;
+        if (event.shiftKey) {
+          if (!active || active === first || !dialog.contains(active)) {
+            event.preventDefault();
+            last.focus();
+          }
+        } else if (!active || active === last || !dialog.contains(active)) {
+          event.preventDefault();
+          first.focus();
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
@@ -164,6 +192,7 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
         onClick={handleCancel}
       />
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="confirm-dialog-title"
@@ -201,13 +230,13 @@ const ConfirmDialog: React.FC<ConfirmState & { onClose: () => void }> = ({
         )}
         
         <div className="flex justify-end gap-2">
-          <button
+          <button type="button"
             onClick={handleCancel}
             className="px-4 py-2 text-xs font-medium text-slate-600 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors"
           >
             {t('cancel')}
           </button>
-          <button
+          <button type="button"
             ref={confirmButtonRef}
             onClick={handleConfirm}
             className={`px-4 py-2 text-xs font-semibold text-white rounded-lg transition-colors ${CONFIRM_BUTTON_STYLES[variant]}`}
