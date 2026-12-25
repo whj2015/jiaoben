@@ -3,7 +3,7 @@ import {
   buildRegistrationOutcome,
   computeScriptRegistrationSignature,
   planRegistration
-} from '../utils/registrationPlan';
+} from '../domain/registrationPlan';
 
 const baseScript = {
   id: 's1',

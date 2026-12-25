@@ -9,7 +9,7 @@ import {
   exportScriptFile
 } from '../services/scriptService';
 import { buildDefaultScriptTemplate, APP_CONFIG } from '../config/appConfig';
-import { bumpVersionInCode } from '../utils/versioning';
+import { bumpVersionInCode } from '../domain/versioning';
 import { formatAIError, formatAIProgress } from '../utils/aiProgress';
 import { saveEditorDraft, loadEditorDraft, clearEditorDraft } from '../utils/editorDraft';
 import {
@@ -46,10 +46,10 @@ import { useTranslation } from '../utils/i18n';
 import { diffLines, processDiffWithContext } from '../utils/simpleDiff';
 import { formatTimestamp } from '../utils/helpers';
 import { stripMarkdownCodeFences, getByteSize, formatBytes } from '../utils/aiCode';
-import { hasValidMetadata } from '../utils/metadata';
+import { hasValidMetadata } from '../domain/metadata';
 import { useAIGeneration } from '../hooks/useAIGeneration';
 import { useToast } from './Toast';
-import { generateSecurityReport } from '../utils/scriptSecurity';
+import { generateSecurityReport } from '../domain/scriptSecurity';
 import { isGitHubAuthenticated } from '../services/githubAuth';
 import { deleteScriptFromRepo } from '../services/githubRepo';
 import { removeCloudScriptName } from '../utils/cloudCache';

@@ -1,5 +1,5 @@
 import { ScriptResource } from '../types';
-import type { GmRequireAsset, GmResourceAsset } from '../utils/gmWrapper';
+import type { GmRequireAsset, GmResourceAsset } from '../domain/gmWrapper';
 
 const MAX_ASSET_BYTES = 1024 * 1024;
 const MAX_TOTAL_BYTES = 4 * 1024 * 1024;

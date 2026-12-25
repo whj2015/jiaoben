@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseScriptMetadata, hasValidMetadata, extractScriptName } from '../utils/metadata';
+import { parseScriptMetadata, hasValidMetadata, extractScriptName } from '../domain/metadata';
 
 describe('metadata utils', () => {
   describe('parseScriptMetadata', () => {

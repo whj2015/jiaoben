@@ -1,5 +1,5 @@
 import { ScriptMetadata } from '../types';
-import { escapeHtml } from './helpers';
+import { escapeHtml } from '../utils/helpers';
 
 const META_BLOCK_REGEX = /\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/;
 const DIRECTIVE_REGEX = /^\s*\/\/\s*@([^\s]+)\s*(.*)$/;

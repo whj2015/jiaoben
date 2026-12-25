@@ -165,7 +165,7 @@ describe('i18n translations', () => {
       'services/scriptImport.ts',
       'services/ai/task.ts',
       'services/backgroundAI.ts',
-      'utils/scriptSecurity.ts'
+      'domain/scriptSecurity.ts'
     ];
     const offenders: string[] = [];
 

@@ -27,8 +27,8 @@ import {
   ensureRepoExists, uploadSingleScript
 } from './services/githubRepo';
 import { LanguageProvider, translateGitHubError, translateMessage, useTranslation } from './utils/i18n';
-import { parseScriptMetadata } from './utils/metadata';
-import { findSyncConflicts, getConflictNames, SyncConflict } from './utils/syncConflict';
+import { parseScriptMetadata } from './domain/metadata';
+import { findSyncConflicts, getConflictNames, SyncConflict } from './domain/syncConflict';
 import { formatAIProgress } from './utils/aiProgress';
 import { AIGenerationProvider, useAIGeneration } from './hooks/useAIGeneration';
 import { addCloudScriptName, clearCloudCache, refreshCloudCache, setCloudCacheFromFileNames } from './utils/cloudCache';

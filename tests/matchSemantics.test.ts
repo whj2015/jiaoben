@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { buildRegistrationPatterns, scriptMatchesUrl } from '../utils/scriptMatch';
+import { buildRegistrationPatterns, scriptMatchesUrl } from '../domain/scriptMatch';
 
 const emptyRules = { match: [], include: [], exclude: [], excludeMatch: [] };
 

@@ -1,6 +1,6 @@
 import { UserScript } from '../types';
 import { parseScriptMetadata } from './metadata';
-import { diffLines } from './simpleDiff';
+import { diffLines } from '../utils/simpleDiff';
 
 export interface CloudScriptFile {
   name: string;

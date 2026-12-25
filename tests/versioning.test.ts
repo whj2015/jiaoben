@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bumpSemver, bumpVersionInCode } from '../utils/versioning';
+import { bumpSemver, bumpVersionInCode } from '../domain/versioning';
 
 describe('bumpSemver', () => {
   it('increments the patch segment', () => {

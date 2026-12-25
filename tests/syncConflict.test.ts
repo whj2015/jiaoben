@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { UserScript } from '../types';
-import { findSyncConflicts, getConflictNames } from '../utils/syncConflict';
+import { findSyncConflicts, getConflictNames } from '../domain/syncConflict';
 
 const makeCode = (name: string, version: string, body = 'console.log(1);') =>
   [

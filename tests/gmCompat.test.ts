@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { normalizeRunAt, parseScriptMetadata } from '../utils/metadata';
+import { normalizeRunAt, parseScriptMetadata } from '../domain/metadata';
 import {
   buildRegistrationPatterns,
   grantsGMXmlHttpRequest,
@@ -8,7 +8,7 @@ import {
   resolveCompatConfig,
   scriptMatchesUrl,
   toChromeMatchPattern
-} from '../utils/scriptMatch';
+} from '../domain/scriptMatch';
 import {
   GmRequestGuard,
   buildGmNonceFromCanonical,
@@ -19,9 +19,9 @@ import {
   isValidGmToken,
   sha256Hex,
   verifyGmNonce
-} from '../utils/gmAuth';
-import { evaluateGmRedirect, GM_XHR_MAX_REDIRECTS } from '../utils/gmRedirect';
-import { buildWrappedUserScript } from '../utils/gmWrapper';
+} from '../domain/gmAuth';
+import { evaluateGmRedirect, GM_XHR_MAX_REDIRECTS } from '../domain/gmRedirect';
+import { buildWrappedUserScript } from '../domain/gmWrapper';
 
 const clearGmStorage = () => {
   const keys: string[] = [];

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { planFallbackInjection } from '../utils/injectionPlan';
+import { planFallbackInjection } from '../domain/injectionPlan';
 
 const candidates = [
   { id: 'start', runAt: 'document-start' as const },

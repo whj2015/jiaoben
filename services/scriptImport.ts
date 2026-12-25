@@ -1,6 +1,6 @@
 import { UserScript, GitHubContent } from '../types';
 import { validateScriptCode, generateUniqueId } from '../utils/helpers';
-import { parseScriptMetadata, hasValidMetadata, normalizeRunAt } from '../utils/metadata';
+import { parseScriptMetadata, hasValidMetadata, normalizeRunAt } from '../domain/metadata';
 import { fromBase64, getFileContent } from './githubRepo';
 import { APP_CONFIG } from '../config/appConfig';
 

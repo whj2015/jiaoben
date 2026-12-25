@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createSerialQueue } from '../utils/serialQueue';
+import { createSerialQueue } from '../domain/serialQueue';
 
 describe('createSerialQueue', () => {
   it('should run concurrent tasks one at a time in order', async () => {

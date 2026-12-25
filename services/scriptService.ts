@@ -1,7 +1,7 @@
 import { UserScript, Language, AIProvider, ScriptVersion, CustomAIConfig } from '../types';
 import { validateFilename, validateScriptCode as validateCode } from '../utils/helpers';
 import { encryptText, decryptText } from '../utils/encryption';
-import { parseScriptMetadata, normalizeRunAt } from '../utils/metadata';
+import { parseScriptMetadata, normalizeRunAt } from '../domain/metadata';
 import { 
   chromeStorageGet, 
   chromeStorageSet

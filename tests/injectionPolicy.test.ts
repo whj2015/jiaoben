@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { decideFallbackInjection } from '../utils/injectionPolicy';
+import { decideFallbackInjection } from '../domain/injectionPolicy';
 
 describe('Injection fallback policy', () => {
   it('should skip inline fallback for SPA navigation when native userScripts is active', () => {

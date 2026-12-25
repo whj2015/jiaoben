@@ -2,7 +2,7 @@
 // 该文件在 Service Worker 环境中运行
 
 import { AIGenerationStatus, AIGenerationTask } from './types';
-import { buildWrappedUserScript, sanitizeScriptName } from './utils/gmWrapper';
+import { buildWrappedUserScript, sanitizeScriptName } from './domain/gmWrapper';
 import {
   buildRegistrationPatterns,
   grantsGMXmlHttpRequest,
@@ -10,7 +10,7 @@ import {
   resolveCompatConfig,
   scriptMatchesUrl,
   ScriptCompatConfig
-} from './utils/scriptMatch';
+} from './domain/scriptMatch';
 import {
   GmRequestGuard,
   GmTokenRecord,
@@ -21,12 +21,12 @@ import {
   isValidGmNonce,
   sanitizeGmHeaders,
   verifyGmNonce
-} from './utils/gmAuth';
-import { evaluateGmRedirect, GM_XHR_MAX_REDIRECTS, isGmRedirectStatus } from './utils/gmRedirect';
-import { decideFallbackInjection, InjectionPhase } from './utils/injectionPolicy';
-import { planFallbackInjection } from './utils/injectionPlan';
-import { buildRegistrationOutcome, computeScriptRegistrationSignature, planRegistration } from './utils/registrationPlan';
-import { createSerialQueue } from './utils/serialQueue';
+} from './domain/gmAuth';
+import { evaluateGmRedirect, GM_XHR_MAX_REDIRECTS, isGmRedirectStatus } from './domain/gmRedirect';
+import { decideFallbackInjection, InjectionPhase } from './domain/injectionPolicy';
+import { planFallbackInjection } from './domain/injectionPlan';
+import { buildRegistrationOutcome, computeScriptRegistrationSignature, planRegistration } from './domain/registrationPlan';
+import { createSerialQueue } from './domain/serialQueue';
 import { loadRuntimeAssets } from './services/gmAssets';
 import { resolveProviderCredentials } from './services/ai/credentials';
 import { runScriptGeneration } from './services/ai/generation';

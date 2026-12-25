@@ -4,7 +4,7 @@ import {
   getSecurityWarning, 
   extractExternalDomains,
   generateSecurityReport 
-} from '../utils/scriptSecurity';
+} from '../domain/scriptSecurity';
 import { buildDefaultScriptTemplate } from '../config/appConfig';
 import { Language } from '../types';
 
