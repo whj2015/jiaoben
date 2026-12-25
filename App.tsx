@@ -11,28 +11,45 @@ import {
 } from './types';
 import { CheckCircle, Eye, EyeOff, AlertTriangle, Globe, Bot, Database, Upload, Download, Github, Cloud, Key, ExternalLink, Check, X, Loader2, ArrowLeft } from 'lucide-react';
 import { 
-  getStoredDeepSeekKey, setStoredDeepSeekKey,
-  getStoredAIProvider, setStoredAIProvider,
-  getStoredCustomAIConfig, setStoredCustomAIConfig,
-  migrateLegacyAIProvider,
   getScripts,
   exportBackup, importScripts,
   registerAutoSyncHandler
 } from './services/scriptService';
+import {
+  getStoredDeepSeekKey, setStoredDeepSeekKey,
+  getStoredAIProvider, setStoredAIProvider,
+  getStoredCustomAIConfig, setStoredCustomAIConfig,
+  migrateLegacyAIProvider
+} from './services/settingsService';
 import { 
   getGitHubSession, logoutGitHub, getStoredToken, loginWithToken, isGitHubAuthenticated
 } from './services/githubAuth';
 import { 
   checkRepoExists, createScriptRepo, getRepoContents, getFileContent, uploadAllScripts,
-  ensureRepoExists, uploadSingleScript
+  ensureRepoExists, uploadSingleScript, toScriptFileName
 } from './services/githubRepo';
+import { APP_CONFIG } from './config/appConfig';
 import { LanguageProvider, translateGitHubError, translateMessage, useTranslation } from './utils/i18n';
 import { parseScriptMetadata } from './domain/metadata';
 import { findSyncConflicts, getConflictNames, SyncConflict } from './domain/syncConflict';
 import { formatAIProgress } from './utils/aiProgress';
 import { AIGenerationProvider, useAIGeneration } from './hooks/useAIGeneration';
-import { addCloudScriptName, clearCloudCache, refreshCloudCache, setCloudCacheFromFileNames } from './utils/cloudCache';
+import { addCloudScriptName, clearCloudCache, setCloudCacheFromFileNames } from './utils/cloudCache';
 import { AppError, ErrorCodes } from './utils/errors';
+
+/** 拉取一次仓库目录树并刷新云徽标缓存；目录树获取放在调用方，utils 只保留纯缓存。 */
+const refreshCloudCacheFromRepo = async () => {
+  const contents = await getRepoContents('');
+  const files = Array.isArray(contents)
+    ? contents
+        .filter((item) =>
+          item.type === 'file' &&
+          APP_CONFIG.SCRIPT.VALID_EXTENSIONS.some((ext) => item.name.toLowerCase().endsWith(ext))
+        )
+        .map((item) => item.name)
+    : [];
+  return setCloudCacheFromFileNames(files);
+};
 
 /** 检测当前运行环境是否可用原生用户脚本 API（权限未开或浏览器不支持时为 false） */
 const hasUserScriptsApi = (): boolean => {
@@ -615,7 +632,7 @@ const MainApp: React.FC = () => {
         if (!result.success) {
           console.warn('[EdgeGenius] Failed to auto sync script:', result.error);
         } else {
-          await addCloudScriptName(script.name);
+          await addCloudScriptName(toScriptFileName(script.name));
         }
         return;
       }
@@ -623,7 +640,7 @@ const MainApp: React.FC = () => {
       if (result.errors.length > 0) {
         console.warn('[EdgeGenius] Some scripts failed to auto sync:', result.errors);
       }
-      await refreshCloudCache().catch(() => {});
+      await refreshCloudCacheFromRepo().catch(() => {});
     });
     return () => registerAutoSyncHandler(null);
   }, []);
@@ -635,7 +652,7 @@ const MainApp: React.FC = () => {
         if (session && session.user) {
           setGitHubUser(session.user);
           // 登录态恢复后拉取一次目录树，刷新列表云徽标缓存
-          void refreshCloudCache().catch((error) => {
+          void refreshCloudCacheFromRepo().catch((error) => {
             console.warn('[EdgeGenius] Failed to refresh cloud cache:', error);
           });
         }
@@ -701,7 +718,7 @@ const MainApp: React.FC = () => {
         const session = await getGitHubSession();
         if (session && session.user) {
           setGitHubUser(session.user);
-          await refreshCloudCache().catch((error) => {
+          await refreshCloudCacheFromRepo().catch((error) => {
             console.warn('[EdgeGenius] Failed to refresh cloud cache after login:', error);
           });
         }
@@ -775,7 +792,7 @@ const MainApp: React.FC = () => {
       const uploadResult = await uploadAllScripts();
       uploaded = uploadResult.uploaded;
       errors.push(...uploadResult.errors);
-      await refreshCloudCache().catch(() => {});
+      await refreshCloudCacheFromRepo().catch(() => {});
 
       setSyncProgress({ phase: 'completed', current: 1, total: 1 });
       setSyncResult({

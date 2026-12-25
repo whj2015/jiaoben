@@ -28,7 +28,7 @@ import { planFallbackInjection } from './domain/injectionPlan';
 import { buildRegistrationOutcome, computeScriptRegistrationSignature, planRegistration } from './domain/registrationPlan';
 import { createSerialQueue } from './domain/serialQueue';
 import { loadRuntimeAssets } from './services/gmAssets';
-import { resolveProviderCredentials } from './services/ai/credentials';
+import { resolveProviderCredentials } from './services/settingsService';
 import { runScriptGeneration } from './services/ai/generation';
 import {
   appendTaskChunk,

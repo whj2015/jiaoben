@@ -107,7 +107,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                 );
                 return;
               }
-              await removeCloudScriptName(script.name);
+              await removeCloudScriptName(toScriptFileName(script.name));
             }
             
             await deleteScript(script.id);

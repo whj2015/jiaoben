@@ -1,83 +1,19 @@
 /**
- * AI 凭据解析：Service Worker 与 popup 共用同一套读取/解密逻辑。
- * 仅以 chrome.storage.local 为事实源，清空后不会从 sync 旧值复活。
+ * 兼容入口：凭据解析与设置读写统一由 services/settingsService 提供。
  */
-
-import { AIProvider, CustomAIConfig } from '../../types';
-import { chromeStorageGet } from '../../utils/chromeApi';
-import { decryptText, getDeviceKeyForServiceWorker } from '../../utils/encryption';
-
-export interface AIProviderCredentials {
-  provider: AIProvider;
-  apiKey: string;
-  customConfig: CustomAIConfig | null;
-}
-
-async function readLocalCredential<T>(key: string): Promise<T | undefined> {
-  const local = await chromeStorageGet<T>([key]);
-  const localValue = local[key];
-  if (localValue !== undefined && localValue !== null && localValue !== '') {
-    return localValue;
-  }
-  return undefined;
-}
-
-async function decryptStoredText(encrypted?: string): Promise<string> {
-  if (!encrypted) return '';
-  try {
-    // Service Worker 没有 localStorage，密钥需要从 chrome.storage 恢复
-    await getDeviceKeyForServiceWorker();
-    return await decryptText(encrypted);
-  } catch {
-    return '';
-  }
-}
-
-/** 旧版本存过 GOOGLE 的 provider 一律回退到 DEEPSEEK（该 provider 已移除） */
-export const normalizeAIProvider = (value?: string | null): AIProvider =>
-  value === AIProvider.CUSTOM || value === AIProvider.DEEPSEEK
-    ? value
-    : AIProvider.DEEPSEEK;
-
-async function getStoredProvider(): Promise<AIProvider> {
-  try {
-    const result = await chromeStorageGet<AIProvider>(['ai_provider']);
-    return normalizeAIProvider(result.ai_provider);
-  } catch {
-    return AIProvider.DEEPSEEK;
-  }
-}
-
-async function getStoredDeepSeekKey(): Promise<string> {
-  try {
-    const encrypted = await readLocalCredential<string>('deepseek_api_key');
-    return await decryptStoredText(encrypted);
-  } catch {
-    return '';
-  }
-}
-
-async function getStoredCustomAIConfig(): Promise<CustomAIConfig> {
-  const emptyConfig: CustomAIConfig = { apiUrl: '', apiKey: '', model: '' };
-  try {
-    const config = await readLocalCredential<CustomAIConfig>('custom_ai_config');
-    if (!config) return emptyConfig;
-    return {
-      ...config,
-      apiKey: await decryptStoredText(config.apiKey)
-    };
-  } catch {
-    return emptyConfig;
-  }
-}
-
-export async function resolveProviderCredentials(): Promise<AIProviderCredentials> {
-  const provider = await getStoredProvider();
-
-  if (provider === AIProvider.CUSTOM) {
-    const customConfig = await getStoredCustomAIConfig();
-    return { provider, apiKey: customConfig.apiKey, customConfig };
-  }
-
-  return { provider, apiKey: await getStoredDeepSeekKey(), customConfig: null };
-}
+export {
+  normalizeAIProvider,
+  resolveProviderCredentials,
+  getStoredDeepSeekKey,
+  setStoredDeepSeekKey,
+  getStoredAIProvider,
+  setStoredAIProvider,
+  migrateLegacyAIProvider,
+  getStoredCustomAIConfig,
+  setStoredCustomAIConfig,
+  getStoredLanguage,
+  setStoredLanguage,
+  getAutoSyncToGitHub,
+  setAutoSyncToGitHub
+} from '../settingsService';
+export type { AIProviderCredentials } from '../settingsService';

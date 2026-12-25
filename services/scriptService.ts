@@ -1,13 +1,12 @@
-import { UserScript, Language, AIProvider, ScriptVersion, CustomAIConfig } from '../types';
+import { UserScript, ScriptVersion } from '../types';
 import { validateFilename, validateScriptCode as validateCode } from '../utils/helpers';
-import { encryptText, decryptText } from '../utils/encryption';
 import { parseScriptMetadata, normalizeRunAt } from '../domain/metadata';
 import { 
   chromeStorageGet, 
   chromeStorageSet
 } from '../utils/chromeApi';
 import { DEFAULT_SCRIPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE, APP_CONFIG } from '../config/appConfig';
-import { normalizeAIProvider } from './ai/credentials';
+import { getAutoSyncToGitHub } from './settingsService';
 
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_SCRIPT_NAME_LENGTH = APP_CONFIG.SCRIPT.MAX_NAME_LENGTH;
@@ -357,133 +356,5 @@ const autoSyncAllScriptsToGitHub = async (): Promise<void> => {
     await autoSyncHandler();
   } catch (error) {
     console.warn('[ScriptService] Auto sync all scripts to GitHub failed:', error);
-  }
-};
-
-export const getStoredDeepSeekKey = async (): Promise<string> => {
-  try {
-    const localResult = await chromeStorageGet<string>(['deepseek_api_key']);
-    const encrypted = localResult.deepseek_api_key || '';
-    if (encrypted) {
-      return await decryptText(encrypted);
-    }
-    return '';
-  } catch (error) {
-    console.error('[ScriptService] Failed to get DeepSeek key:', error);
-    return '';
-  }
-};
-
-export const setStoredDeepSeekKey = async (apiKey: string): Promise<void> => {
-  try {
-    const encrypted = apiKey ? await encryptText(apiKey) : '';
-    await chromeStorageSet({ deepseek_api_key: encrypted });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set DeepSeek key:', error);
-    throw new Error('Failed to save DeepSeek key');
-  }
-};
-
-export const getStoredAIProvider = async (): Promise<AIProvider> => {
-  try {
-    const result = await chromeStorageGet<AIProvider>(['ai_provider']);
-    return normalizeAIProvider(result.ai_provider);
-  } catch (error) {
-    console.error('[ScriptService] Failed to get AI provider:', error);
-    return AIProvider.DEEPSEEK;
-  }
-};
-
-/**
- * 旧数据迁移：历史版本保存过 GOOGLE provider，该 provider 已在 4.0.0 移除。
- * 读到时回退为 DEEPSEEK，并返回是否发生迁移，供 UI 提示需要配置 Key。
- */
-export const migrateLegacyAIProvider = async (): Promise<boolean> => {
-  try {
-    const result = await chromeStorageGet<string>(['ai_provider']);
-    if (result.ai_provider !== 'GOOGLE') return false;
-    await chromeStorageSet({ ai_provider: AIProvider.DEEPSEEK });
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-export const setStoredAIProvider = async (provider: AIProvider): Promise<void> => {
-  try {
-    await chromeStorageSet({ ai_provider: provider });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set AI provider:', error);
-    throw new Error('Failed to save AI provider');
-  }
-};
-
-export const getStoredLanguage = async (): Promise<Language> => {
-  try {
-    const result = await chromeStorageGet<Language>(['app_language']);
-    return result.app_language || Language.ZH_CN;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get language:', error);
-    return Language.ZH_CN;
-  }
-};
-
-export const setStoredLanguage = async (lang: Language): Promise<void> => {
-  try {
-    await chromeStorageSet({ app_language: lang });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set language:', error);
-    throw new Error('Failed to save language');
-  }
-};
-
-export const getAutoSyncToGitHub = async (): Promise<boolean> => {
-  try {
-    const result = await chromeStorageGet<boolean>(['auto_sync_github']);
-    const stored = result.auto_sync_github;
-    if (stored === undefined || stored === null) {
-      return true;
-    }
-    return stored;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get auto sync setting:', error);
-    return true;
-  }
-};
-
-export const setAutoSyncToGitHub = async (enabled: boolean): Promise<void> => {
-  try {
-    await chromeStorageSet({ auto_sync_github: enabled });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set auto sync setting:', error);
-    throw new Error('Failed to save auto sync setting');
-  }
-};
-
-export const getStoredCustomAIConfig = async (): Promise<CustomAIConfig> => {
-  try {
-    const localResult = await chromeStorageGet<CustomAIConfig>(['custom_ai_config']);
-    const config = localResult.custom_ai_config;
-    const resolved = config ? { ...config } : { apiUrl: '', apiKey: '', model: '' };
-    if (resolved.apiKey) {
-      resolved.apiKey = await decryptText(resolved.apiKey);
-    }
-    return resolved;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get custom AI config:', error);
-    return { apiUrl: '', apiKey: '', model: '' };
-  }
-};
-
-export const setStoredCustomAIConfig = async (config: CustomAIConfig): Promise<void> => {
-  try {
-    const encryptedConfig = {
-      ...config,
-      apiKey: config.apiKey ? await encryptText(config.apiKey) : ''
-    };
-    await chromeStorageSet({ custom_ai_config: encryptedConfig });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set custom AI config:', error);
-    throw new Error('Failed to save custom AI config');
   }
 };

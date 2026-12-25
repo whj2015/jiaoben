@@ -51,7 +51,7 @@ import { useAIGeneration } from '../hooks/useAIGeneration';
 import { useToast } from './Toast';
 import { generateSecurityReport } from '../domain/scriptSecurity';
 import { isGitHubAuthenticated } from '../services/githubAuth';
-import { deleteScriptFromRepo } from '../services/githubRepo';
+import { deleteScriptFromRepo, toScriptFileName } from '../services/githubRepo';
 import { removeCloudScriptName } from '../utils/cloudCache';
 
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
@@ -432,7 +432,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             if (await isGitHubAuthenticated()) {
               const deletion = await deleteScriptFromRepo(previousName);
               if (deletion.success) {
-                await removeCloudScriptName(previousName);
+                await removeCloudScriptName(toScriptFileName(previousName));
               } else {
                 console.warn('[ScriptEditor] Failed to delete old cloud file after rename:', deletion.error);
               }

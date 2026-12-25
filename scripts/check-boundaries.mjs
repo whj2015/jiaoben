@@ -16,13 +16,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SCAN_DIRS = ['domain', 'services', 'utils'];
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs']);
 
-// 4.0.4 存量 utils → services 反向依赖：仅精确豁免已有的那一条 import，
-// 新增文件或同一文件新增其它 services/domain 依赖仍会被拦截，后续批次清理。
-const LEGACY_UTILS_SERVICE_IMPORTS = new Map([
-  ['utils/i18n.tsx', new Set(['services/scriptService'])],
-  ['utils/cloudCache.ts', new Set(['services/githubRepo'])]
-]);
-
 const toPosix = (value) => value.split(path.sep).join('/');
 
 const collectFiles = (dir) => {
@@ -119,11 +112,7 @@ const checkFile = (relativeFile) => {
       }
 
       if (utils && top && ['services', 'domain', 'components', 'hooks'].includes(top)) {
-        const resolvedTop = `${top}/${resolved.split('/')[1] || ''}`.replace(/\.(ts|tsx|js|jsx)$/, '');
-        const allowed = LEGACY_UTILS_SERVICE_IMPORTS.get(relativeFile);
-        if (!(top === 'services' && allowed && allowed.has(resolvedTop))) {
-          add(node, `utils 禁止依赖 ${top}（${specifier}）`);
-        }
+        add(node, `utils 禁止依赖 ${top}（${specifier}）`);
       }
     }
 

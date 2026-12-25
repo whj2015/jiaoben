@@ -1,15 +1,12 @@
 /**
  * 云端脚本文件名缓存。
  * 列表页只读缓存，避免对每个本地脚本发起一次 GitHub 请求；
- * 登录、同步与自动上传后刷新/更新缓存。
+ * 目录树获取与脚本名 → 文件名转换由调用方完成，本模块只负责缓存读写。
  */
 
 import { chromeStorageGet, chromeStorageSet, chromeStorageRemove } from './chromeApi';
-import { getRepoContents, toScriptFileName } from '../services/githubRepo';
-import { APP_CONFIG } from '../config/appConfig';
 
 const CLOUD_CACHE_KEY = 'github_cloud_files_cache';
-const VALID_EXTENSIONS: readonly string[] = APP_CONFIG.SCRIPT.VALID_EXTENSIONS;
 
 let cachedNames: Set<string> | null = null;
 let loadPromise: Promise<Set<string>> | null = null;
@@ -70,30 +67,16 @@ export async function setCloudCacheFromFileNames(fileNames: string[]): Promise<S
   return new Set(cachedNames);
 }
 
-/** 登录后拉取一次仓库目录树，刷新云徽标缓存。 */
-export async function refreshCloudCache(): Promise<Set<string>> {
-  const contents = await getRepoContents('');
-  const files = Array.isArray(contents)
-    ? contents
-        .filter((item) =>
-          item.type === 'file' &&
-          VALID_EXTENSIONS.some((ext) => item.name.toLowerCase().endsWith(ext))
-        )
-        .map((item) => item.name)
-    : [];
-  return setCloudCacheFromFileNames(files);
-}
-
-export async function addCloudScriptName(scriptName: string): Promise<void> {
+/** 接收已转换好的仓库文件名（见 services/githubRepo 的 toScriptFileName）。 */
+export async function addCloudScriptName(fileName: string): Promise<void> {
   const names = await loadCloudCache();
-  const fileName = toScriptFileName(scriptName);
   if (names.has(fileName)) return;
   await setCloudCacheFromFileNames([...names, fileName]);
 }
 
-export async function removeCloudScriptName(scriptName: string): Promise<void> {
+/** 接收已转换好的仓库文件名（见 services/githubRepo 的 toScriptFileName）。 */
+export async function removeCloudScriptName(fileName: string): Promise<void> {
   const names = await loadCloudCache();
-  const fileName = toScriptFileName(scriptName);
   if (!names.has(fileName)) return;
   await setCloudCacheFromFileNames([...names].filter((name) => name !== fileName));
 }

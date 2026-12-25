@@ -1,4 +1,4 @@
-import { GitHubRepo, GitHubContent, GitHubFileCommit, UserScript } from '../types';
+import { GitHubRepo, GitHubContent, UserScript } from '../types';
 import { getGitHubSession } from './githubAuth';
 import { getScripts } from './scriptService';
 import { createGitHubError, createRateLimitError, createAuthError, createNetworkError, createTimeoutError } from '../utils/errors';
@@ -32,12 +32,8 @@ export function toScriptFileName(name: string): string {
 
 let configuredRepoName: string = DEFAULT_REPO_NAME;
 
-export function getScriptRepoName(): string {
+function getScriptRepoName(): string {
   return configuredRepoName;
-}
-
-export function setScriptRepoName(name: string): void {
-  configuredRepoName = name || DEFAULT_REPO_NAME;
 }
 
 function encodeRepoPath(path: string): string {
@@ -49,7 +45,7 @@ function encodeRepoPath(path: string): string {
     .join('/');
 }
 
-export function toBase64(content: string): string {
+function toBase64(content: string): string {
   try {
     if (typeof btoa === 'function') {
       return btoa(unescape(encodeURIComponent(content)));
@@ -61,7 +57,7 @@ export function toBase64(content: string): string {
   }
 }
 
-export function fromBase64(encoded: string): string {
+function fromBase64(encoded: string): string {
   try {
     if (typeof atob === 'function') {
       return decodeURIComponent(escape(atob(encoded)));
@@ -281,51 +277,6 @@ export async function getFileContent(
   return fromBase64(data.content.replace(/\n/g, ''));
 }
 
-export async function uploadFile(
-  path: string,
-  message: string,
-  content: string,
-  sha?: string,
-  owner?: string,
-  repo?: string
-): Promise<GitHubFileCommit> {
-  try {
-    const accessToken = await getAccessToken();
-    const repoOwner = owner || await getOwner();
-    const repoName = repo || getScriptRepoName();
-
-    const body: Record<string, string> = {
-      message,
-      content: toBase64(content)
-    };
-
-    if (sha) {
-      body.sha = sha;
-    }
-
-    const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
-      method: 'PUT',
-      headers: createHeaders(accessToken),
-      body: JSON.stringify(body)
-    });
-
-    if (!response.ok) {
-      if (response.status === 409) {
-        throw createGitHubError('File conflict - please retry', 409);
-      }
-      return await handleApiError(response, sha ? 'Update file' : 'Upload file');
-    }
-
-    const result: GitHubFileCommit = await response.json();
-    return result;
-  } catch (error) {
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error('Failed to upload file');
-  }
-}
-
 export async function uploadAllScripts(
   owner?: string,
   repo?: string,
@@ -443,47 +394,6 @@ export async function uploadAllScripts(
     }
     throw new Error('Failed to upload scripts');
   }
-}
-
-export async function deleteFile(
-  path: string,
-  message: string,
-  sha: string,
-  owner?: string,
-  repo?: string
-): Promise<void> {
-  try {
-    const accessToken = await getAccessToken();
-    const repoOwner = owner || await getOwner();
-    const repoName = repo || getScriptRepoName();
-
-    const response = await fetchGitHub(`${GITHUB_API_BASE}/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}/contents/${encodeRepoPath(path)}`, {
-      method: 'DELETE',
-      headers: createHeaders(accessToken),
-      body: JSON.stringify({
-        message,
-        sha
-      })
-    });
-
-    if (!response.ok) {
-      return await handleApiError(response, 'Delete file');
-    }
-  } catch (error) {
-    if (error instanceof Error) {
-      throw error;
-    }
-    throw new Error('Failed to delete file');
-  }
-}
-
-export async function getFileSha(
-  path: string,
-  owner?: string,
-  repo?: string
-): Promise<string | null> {
-  const contents = await getRepoContents(path, owner, repo) as GitHubContent;
-  return contents && contents.sha ? contents.sha : null;
 }
 
 export async function ensureRepoExists(): Promise<GitHubRepo> {

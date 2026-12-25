@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { Language } from '../types';
-import { getStoredLanguage, setStoredLanguage } from '../services/scriptService';
+import { getStoredLanguage, setStoredLanguage } from './settingsStorage';
 import { AppError, ErrorCodes } from './errors';
 
 export const translations = {

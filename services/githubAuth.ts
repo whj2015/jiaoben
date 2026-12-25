@@ -16,7 +16,6 @@ const TOKEN_STORAGE_KEY = 'github_pat_token';
 const USER_AGENT = 'EdgeGenius/1.0';
 
 let cachedSession: GitHubSession | null = null;
-let cachedUser: GitHubUser | null = null;
 let cachedToken: string | null = null;
 
 export async function getStoredToken(): Promise<string> {
@@ -37,18 +36,13 @@ export async function getStoredToken(): Promise<string> {
   return cachedToken;
 }
 
-export async function setStoredToken(token: string): Promise<void> {
+async function setStoredToken(token: string): Promise<void> {
   const encrypted = await encryptText(token);
   await chromeStorageSet({ [TOKEN_STORAGE_KEY]: encrypted });
   cachedToken = token;
 }
 
-export async function hasGitHubCredentials(): Promise<boolean> {
-  const token = await getStoredToken();
-  return !!token;
-}
-
-export async function validateToken(token: string): Promise<GitHubUser> {
+async function validateToken(token: string): Promise<GitHubUser> {
   if (!token || token.trim().length === 0) {
     throw new Error('Token is required');
   }
@@ -92,11 +86,7 @@ export async function validateToken(token: string): Promise<GitHubUser> {
   }
 }
 
-export async function getGitHubUser(accessToken: string): Promise<GitHubUser> {
-  return validateToken(accessToken);
-}
-
-export async function saveGitHubSession(session: GitHubSession): Promise<void> {
+async function saveGitHubSession(session: GitHubSession): Promise<void> {
   try {
     const sessionJson = JSON.stringify(session);
     const encryptedSession = await encryptText(sessionJson);
@@ -148,10 +138,9 @@ export async function getGitHubSession(): Promise<GitHubSession | null> {
   }
 }
 
-export async function clearGitHubSession(): Promise<void> {
+async function clearGitHubSession(): Promise<void> {
   await chromeStorageRemove([SESSION_STORAGE_KEY, USER_STORAGE_KEY, TOKEN_STORAGE_KEY]);
   cachedSession = null;
-  cachedUser = null;
   cachedToken = null;
 }
 
@@ -169,34 +158,8 @@ export async function loginWithToken(token: string): Promise<GitHubUser> {
   
   await saveGitHubSession(session);
   await chromeStorageSet({ [USER_STORAGE_KEY]: JSON.stringify(user) });
-  cachedUser = user;
   
   return user;
-}
-
-export async function getStoredGitHubUser(): Promise<GitHubUser | null> {
-  if (cachedUser) {
-    return cachedUser;
-  }
-
-  const storedUser = await chromeStorageGet<string>([USER_STORAGE_KEY]);
-  const userValue = storedUser[USER_STORAGE_KEY] || '';
-  
-  if (userValue) {
-    try {
-      cachedUser = JSON.parse(userValue) as GitHubUser;
-      return cachedUser;
-    } catch {
-      console.warn('[GitHubAuth] Failed to parse stored user info');
-    }
-  }
-
-  const session = await getGitHubSession();
-  if (session) {
-    return session.user;
-  }
-
-  return null;
 }
 
 export async function isGitHubAuthenticated(): Promise<boolean> {
@@ -206,14 +169,4 @@ export async function isGitHubAuthenticated(): Promise<boolean> {
 
 export async function logoutGitHub(): Promise<void> {
   await clearGitHubSession();
-}
-
-export function clearCache(): void {
-  cachedSession = null;
-  cachedUser = null;
-  cachedToken = null;
-}
-
-export function getRedirectUriForDisplay(): string {
-  return '使用 Personal Access Token 认证';
 }
