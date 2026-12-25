@@ -50,9 +50,6 @@ import { hasValidMetadata } from '../domain/metadata';
 import { useAIGeneration } from '../hooks/useAIGeneration';
 import { useToast } from './Toast';
 import { generateSecurityReport } from '../domain/scriptSecurity';
-import { isGitHubAuthenticated } from '../services/githubAuth';
-import { deleteScriptFromRepo, toScriptFileName } from '../services/githubRepo';
-import { removeCloudScriptName } from '../utils/cloudCache';
 
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_PROMPT_LENGTH = 5000;
@@ -65,6 +62,7 @@ interface ScriptEditorProps {
   onCancel: () => void;
   onOpenSettings?: () => void;
   onDirtyChange?: (dirty: boolean) => void;
+  onRenameCloudCleanup?: (previousName: string) => void | Promise<void>;
 }
 
 interface PendingAIReview {
@@ -282,7 +280,8 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   onSave,
   onCancel,
   onOpenSettings,
-  onDirtyChange
+  onDirtyChange,
+  onRenameCloudCleanup
 }) => {
   const { t, language } = useTranslation();
   const { setStatus } = useAIGeneration();
@@ -429,14 +428,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         lastSavedNameRef.current = newName;
         if (localScriptId && previousName && newName && previousName !== newName) {
           try {
-            if (await isGitHubAuthenticated()) {
-              const deletion = await deleteScriptFromRepo(previousName);
-              if (deletion.success) {
-                await removeCloudScriptName(toScriptFileName(previousName));
-              } else {
-                console.warn('[ScriptEditor] Failed to delete old cloud file after rename:', deletion.error);
-              }
-            }
+            await onRenameCloudCleanup?.(previousName);
           } catch (renameError) {
             console.warn('[ScriptEditor] Failed to delete old cloud file after rename:', renameError);
           }
@@ -463,7 +455,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         return false;
       }
     },
-    [localScriptId, historyList, refreshHistoryFromStorage, t]
+    [localScriptId, historyList, refreshHistoryFromStorage, t, onRenameCloudCleanup]
   );
 
   const attachPollLoop = useCallback(

@@ -11,6 +11,7 @@ export interface CloudScriptFile {
 export interface SyncConflict {
   name: string;
   fileName: string;
+  localId: string;
   localVersion: string;
   cloudVersion: string;
   added: number;
@@ -37,9 +38,14 @@ export const findSyncConflicts = (
   files: CloudScriptFile[],
   scripts: UserScript[]
 ): SyncConflict[] => {
-  const localByName = new Map<string, UserScript>();
+  const localByName = new Map<string, UserScript[]>();
   for (const script of scripts) {
-    if (script?.name) localByName.set(script.name.trim(), script);
+    if (!script?.name) continue;
+    const key = script.name.trim();
+    if (!key) continue;
+    const list = localByName.get(key);
+    if (list) list.push(script);
+    else localByName.set(key, [script]);
   }
 
   const conflicts: SyncConflict[] = [];
@@ -48,14 +54,17 @@ export const findSyncConflicts = (
     const name = (metadata.name || '').trim();
     if (!name) continue;
 
-    const local = localByName.get(name);
-    if (!local) continue;
-    if (local.code === file.code) continue;
+    const locals = localByName.get(name);
+    if (!locals || locals.length === 0) continue;
+    // 同名多条本地脚本时，只要有一条与云端一致就视为已同步，避免互相覆盖
+    if (locals.some((local) => local.code === file.code)) continue;
+    const local = locals[0];
 
     const diff = countDiff(local.code, file.code);
     conflicts.push({
       name,
       fileName: file.name,
+      localId: local.id,
       localVersion: local.version || metadata.version || '0.1',
       cloudVersion: metadata.version || local.version || '0.1',
       added: diff.added,

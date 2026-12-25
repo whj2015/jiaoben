@@ -1,10 +1,15 @@
 import { Language } from '../types';
 import { chromeStorageGet, chromeStorageSet } from './chromeApi';
 
+const VALID_LANGUAGES: readonly Language[] = Object.values(Language);
+
+export const isSupportedLanguage = (value: unknown): value is Language =>
+  typeof value === 'string' && (VALID_LANGUAGES as readonly string[]).includes(value);
+
 export const getStoredLanguage = async (): Promise<Language> => {
   try {
-    const result = await chromeStorageGet<Language>(['app_language']);
-    return result.app_language || Language.ZH_CN;
+    const result = await chromeStorageGet<unknown>(['app_language']);
+    return isSupportedLanguage(result.app_language) ? result.app_language : Language.ZH_CN;
   } catch (error) {
     console.error('[SettingsStorage] Failed to get language:', error);
     return Language.ZH_CN;

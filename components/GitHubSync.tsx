@@ -15,6 +15,18 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
 
   const percentage = progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0;
 
+  const renderCancelButton = () => {
+    if (!onClose) return null;
+    return (
+      <button
+        onClick={onClose}
+        className="px-4 py-2 border border-slate-200 text-xs font-medium text-slate-600 rounded-lg hover:bg-slate-50 transition-colors"
+      >
+        {t('cancel')}
+      </button>
+    );
+  };
+
   const renderCheckingState = () => (
     <div className="flex flex-col items-center justify-center py-8 space-y-3">
       <div className="relative">
@@ -25,6 +37,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
       {progress.message && (
         <p className="text-xs text-slate-500">{progress.message}</p>
       )}
+      {renderCancelButton()}
     </div>
   );
 
@@ -66,6 +79,8 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
             </div>
           )}
         </div>
+
+        {renderCancelButton()}
       </div>
     );
   };
@@ -186,6 +201,7 @@ const GitHubSync: React.FC<GitHubSyncProps> = ({ progress, result, onRetry, onCl
       {progress.currentFile && (
         <p className="text-xs text-slate-500 truncate max-w-full">{progress.currentFile}</p>
       )}
+      {renderCancelButton()}
     </div>
   );
 

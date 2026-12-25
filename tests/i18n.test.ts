@@ -129,7 +129,7 @@ describe('i18n translations', () => {
   });
 
   it('删除/加载/开关等提示必须使用独立 key', () => {
-    const required = ['deletedNamed', 'loadError', 'toggleError', 'syncAgain', 'backToEditor'];
+    const required = ['deletedNamed', 'deleteError', 'loadError', 'toggleError', 'syncAgain', 'backToEditor'];
     for (const key of required) {
       expect(BASE_KEYS).toContain(key);
     }

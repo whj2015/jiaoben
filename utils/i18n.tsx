@@ -1,6 +1,6 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, ReactNode } from 'react';
 import { Language } from '../types';
-import { getStoredLanguage, setStoredLanguage } from './settingsStorage';
+import { getStoredLanguage, setStoredLanguage, isSupportedLanguage } from './settingsStorage';
 import { AppError, ErrorCodes } from './errors';
 
 export const translations = {
@@ -24,6 +24,7 @@ export const translations = {
     dragDropTip: 'Drag & Drop .js or .json files here',
     importSuccess: 'Successfully imported {{count}} scripts',
     importError: 'Import failed: ',
+    deleteError: 'Failed to delete script: ',
     scriptErrEmpty: 'Script content is empty.',
     scriptErrTooLarge: 'Script exceeds the 1MB size limit.',
     scriptErrMetadata: 'Missing a valid UserScript header (// ==UserScript== ... // ==/UserScript==).',
@@ -236,6 +237,7 @@ export const translations = {
     dragDropTip: '拖拽 .js 或 .json 文件到此处',
     importSuccess: '成功导入 {{count}} 个脚本',
     importError: '导入失败：',
+    deleteError: '删除脚本失败：',
     scriptErrEmpty: '脚本内容不能为空。',
     scriptErrTooLarge: '脚本大小超过 1MB 限制。',
     scriptErrMetadata: '缺少有效的 UserScript 头部（// ==UserScript== ... // ==/UserScript==）。',
@@ -445,6 +447,7 @@ export const translations = {
     dragDropTip: '.js または .json をドロップ',
     importSuccess: '{{count}} 件インポート成功',
     importError: '失敗：',
+    deleteError: 'スクリプトの削除に失敗しました：',
     scriptErrEmpty: 'スクリプトの内容が空です。',
     scriptErrTooLarge: 'スクリプトが 1MB の上限を超えています。',
     scriptErrMetadata: '有効な UserScript ヘッダーがありません（// ==UserScript== ... // ==/UserScript==）。',
@@ -654,6 +657,7 @@ export const translations = {
     dragDropTip: 'Arrastra archivos .js o .json',
     importSuccess: '{{count}} importados',
     importError: 'Error: ',
+    deleteError: 'Error al eliminar el script: ',
     scriptErrEmpty: 'El contenido del script está vacío.',
     scriptErrTooLarge: 'El script supera el límite de 1 MB.',
     scriptErrMetadata: 'Falta una cabecera UserScript válida (// ==UserScript== ... // ==/UserScript==).',
@@ -860,21 +864,33 @@ export const LanguageProvider: React.FC<{ children: ReactNode }> = ({ children }
   const [language, setLanguageState] = useState<Language>(Language.ZH_CN);
 
   useEffect(() => {
-    getStoredLanguage().then(lang => setLanguageState(lang));
+    let cancelled = false;
+    getStoredLanguage().then((lang) => {
+      if (!cancelled) setLanguageState(lang);
+    });
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
-  const setLanguage = (lang: Language) => {
-    setLanguageState(lang);
-    setStoredLanguage(lang);
-  };
+  const setLanguage = useCallback((lang: Language) => {
+    const next = isSupportedLanguage(lang) ? lang : Language.ZH_CN;
+    setLanguageState(next);
+    setStoredLanguage(next);
+  }, []);
 
-  const t = (key: keyof Translations, params?: Record<string, string>): string => {
+  const t = useCallback((key: keyof Translations, params?: Record<string, string>): string => {
     const text = translations[language][key] || translations[Language.EN][key] || key;
     return params ? interpolate(text, params) : text;
-  };
+  }, [language]);
+
+  const contextValue = useMemo(
+    () => ({ language, setLanguage, t }),
+    [language, setLanguage, t]
+  );
 
   return (
-    <LanguageContext.Provider value={{ language, setLanguage, t }}>
+    <LanguageContext.Provider value={contextValue}>
       {children}
     </LanguageContext.Provider>
   );

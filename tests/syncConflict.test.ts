@@ -13,8 +13,8 @@ const makeCode = (name: string, version: string, body = 'console.log(1);') =>
     ''
   ].join('\n');
 
-const localScript = (code: string, version = '0.1.2', name = 'Demo'): UserScript => ({
-  id: `local-${name}`,
+const localScript = (code: string, version = '0.1.2', name = 'Demo', id = `local-${name}`): UserScript => ({
+  id,
   name,
   description: '',
   version,
@@ -76,5 +76,33 @@ describe('findSyncConflicts', () => {
 
     expect(conflicts.map((item) => item.name)).toEqual(['Alpha']);
     expect(Array.from(getConflictNames(conflicts))).toEqual(['Alpha']);
+  });
+
+  it('treats duplicate local names as synced when any copy matches the cloud code', () => {
+    const cloudCode = makeCode('Demo', '0.1.3', 'console.log("cloud");');
+    const localA = makeCode('Demo', '0.1.1', 'console.log("a");');
+    const conflicts = findSyncConflicts(
+      [{ name: 'Demo.user.js', path: 'Demo.user.js', code: cloudCode }],
+      [
+        localScript(localA, '0.1.1', 'Demo', 'local-a'),
+        localScript(cloudCode, '0.1.3', 'Demo', 'local-b')
+      ]
+    );
+
+    expect(conflicts).toEqual([]);
+  });
+
+  it('reports a conflict with the first local id when no duplicate copy matches', () => {
+    const cloudCode = makeCode('Demo', '0.1.3', 'console.log("cloud");');
+    const conflicts = findSyncConflicts(
+      [{ name: 'Demo.user.js', path: 'Demo.user.js', code: cloudCode }],
+      [
+        localScript(makeCode('Demo', '0.1.1', 'console.log("a");'), '0.1.1', 'Demo', 'local-a'),
+        localScript(makeCode('Demo', '0.1.2', 'console.log("b");'), '0.1.2', 'Demo', 'local-b')
+      ]
+    );
+
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].localId).toBe('local-a');
   });
 });

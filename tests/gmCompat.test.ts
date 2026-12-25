@@ -343,7 +343,7 @@ describe('GM nonce binding', () => {
     expect(verifyGmNonce(token, 'script-b', canonical, nonce)).toBe(false);
     expect(verifyGmNonce(token, 'script-a', canonicalizeGmParams({ ...params, method: 'GET' }), nonce)).toBe(false);
     expect(verifyGmNonce(token, 'script-a', canonicalizeGmParams({ ...params, url: 'https://evil.example/' }), nonce)).toBe(false);
-    expect(verifyGmNonce(token, 'script-a', canonical, `${nonce.slice(0, -1)}0`)).toBe(false);
+    expect(verifyGmNonce(token, 'script-a', canonical, `${nonce.slice(0, -1)}${nonce.endsWith('0') ? '1' : '0'}`)).toBe(false);
     expect(isValidGmNonce('a'.repeat(32))).toBe(false);
   });
 

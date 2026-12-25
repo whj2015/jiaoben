@@ -41,7 +41,8 @@ const validateScriptFormat = (
 export const importScriptToLocal = async (
   code: string,
   filename?: string,
-  skipAutoSync: boolean = false
+  skipAutoSync: boolean = false,
+  targetScriptId?: string
 ): Promise<UserScript> => {
   if (!code || typeof code !== 'string') {
     throw new Error('scriptErrEmpty');
@@ -56,8 +57,12 @@ export const importScriptToLocal = async (
   const hasHeader = hasValidMetadata(code);
 
   const scripts = await getScripts();
-  
-  const existingScript = scripts.find(s => s.name === metadata.name);
+
+  // 同名多条本地脚本时：优先更新调用方指定的脚本，其次匹配内容一致的一条，最后才取第一条同名脚本
+  const existingScript =
+    (targetScriptId ? scripts.find(s => s.id === targetScriptId) : undefined) ||
+    scripts.find(s => s.name === metadata.name && s.code === code) ||
+    scripts.find(s => s.name === metadata.name);
 
   // 有合法 UserScript 头时所有指令字段严格取解析结果（空数组即空），
   // 只有无头遗留脚本才回退到已存储字段，避免删除指令后旧值继续生效。

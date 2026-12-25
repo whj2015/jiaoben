@@ -17,6 +17,26 @@ interface ScriptWithCloudStatus extends UserScript {
   isCloudScript?: boolean;
 }
 
+/** 异常存储数据兜底：缺失 name/match/description 时不阻塞列表渲染 */
+const normalizeScript = (script: Partial<UserScript> | null | undefined): ScriptWithCloudStatus | null => {
+  if (!script || typeof script !== 'object') return null;
+  return {
+    ...(script as UserScript),
+    id: typeof script.id === 'string' ? script.id : '',
+    name: typeof script.name === 'string' ? script.name : '',
+    description: typeof script.description === 'string' ? script.description : '',
+    version: typeof script.version === 'string' && script.version ? script.version : '0.1',
+    match: Array.isArray(script.match)
+      ? script.match.filter((item): item is string => typeof item === 'string')
+      : [],
+    exclude: Array.isArray(script.exclude) ? script.exclude : [],
+    code: typeof script.code === 'string' ? script.code : '',
+    enabled: Boolean(script.enabled),
+    updatedAt: typeof script.updatedAt === 'number' ? script.updatedAt : 0,
+    runAt: script.runAt || 'document-idle'
+  };
+};
+
 const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
   const [scripts, setScripts] = useState<ScriptWithCloudStatus[]>([]);
   const [loading, setLoading] = useState(true);
@@ -36,9 +56,9 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
     }
     const query = debouncedSearchQuery.toLowerCase();
     return scripts.filter(script => 
-      script.name.toLowerCase().includes(query) ||
-      script.description?.toLowerCase().includes(query) ||
-      script.match.some(m => m.toLowerCase().includes(query))
+      (script.name || '').toLowerCase().includes(query) ||
+      (script.description || '').toLowerCase().includes(query) ||
+      (Array.isArray(script.match) ? script.match : []).some(m => typeof m === 'string' && m.toLowerCase().includes(query))
     );
   }, [scripts, debouncedSearchQuery]);
 
@@ -46,7 +66,10 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
     try {
       if (!silent) setLoading(true);
       setError(null);
-      const data = await getScripts();
+      const rawData = await getScripts();
+      const data = (Array.isArray(rawData) ? rawData : [])
+        .map((script) => normalizeScript(script))
+        .filter((script): script is ScriptWithCloudStatus => script !== null);
       
       const authed = await isGitHubAuthenticated();
       setIsGitHubAuthed(authed);
@@ -56,7 +79,7 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
         const cloudFiles = await getCachedCloudFileNames();
         setScripts(data.map((script) => ({
           ...script,
-          isCloudScript: cloudFiles.has(toScriptFileName(script.name))
+          isCloudScript: Boolean(script.name) && cloudFiles.has(toScriptFileName(script.name))
         })));
       } else {
         setScripts(data);
@@ -89,8 +112,10 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
 
   const handleDelete = useCallback(async (e: React.MouseEvent, script: ScriptWithCloudStatus) => {
     e.stopPropagation();
+    const scriptName = script.name || t('untitledScript');
+    const canDeleteCloud = Boolean(script.isCloudScript && isGitHubAuthed && script.name);
     
-    if (script.isCloudScript && isGitHubAuthed) {
+    if (canDeleteCloud) {
       showConfirmWithOption(
         t('confirmDelete'),
         t('deleteFromCloud'),
@@ -112,11 +137,10 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
             
             await deleteScript(script.id);
             await loadScripts(true);
-            showToast(t('deletedNamed', { name: script.name }), 'success');
+            showToast(t('deletedNamed', { name: scriptName }), 'success');
           } catch (err) {
             console.error('[ScriptList] Failed to delete script:', err);
-            const prefix = deleteFromCloud ? t('cloudDeleteFailed') : t('importError');
-            showToast(prefix + translateGitHubError(t, err), 'error');
+            showToast(t('deleteError') + translateGitHubError(t, err), 'error');
           }
         },
         undefined,
@@ -130,10 +154,10 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
           try {
             await deleteScript(script.id);
             await loadScripts();
-            showToast(t('deletedNamed', { name: script.name }), 'success');
+            showToast(t('deletedNamed', { name: scriptName }), 'success');
           } catch (err) {
             console.error('[ScriptList] Failed to delete script:', err);
-            showToast(t('importError') + translateGitHubError(t, err), 'error');
+            showToast(t('deleteError') + translateGitHubError(t, err), 'error');
           }
         },
         undefined,
@@ -267,9 +291,12 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
             )}
           </div>
         ) : (
-          filteredScripts.map(script => (
+          filteredScripts.map((script, index) => {
+            const displayName = script.name || t('untitledScript');
+            const matches = Array.isArray(script.match) ? script.match : [];
+            return (
             <div
-              key={script.id}
+              key={script.id || `${displayName}-${index}`}
               onClick={() => onEdit(script)}
               role="button"
               tabIndex={0}
@@ -286,11 +313,11 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                   <div className="flex items-center gap-2 mb-1">
                     <h3 
                       className="text-sm font-bold text-slate-800 truncate" 
-                      title={script.name}
+                      title={displayName}
                     >
-                      {script.name}
+                      {displayName}
                     </h3>
-                    <span className="bg-slate-100 text-slate-500 text-xs px-1.5 py-0.5 rounded font-mono">v{script.version}</span>
+                    <span className="bg-slate-100 text-slate-500 text-xs px-1.5 py-0.5 rounded font-mono">v{script.version || '0.1'}</span>
                     {script.isCloudScript && (
                       <span className="flex items-center gap-0.5 text-xs text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded" title={t('cloudScript')}>
                         <Cloud size={16} />
@@ -316,12 +343,12 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
 
               <div className="flex items-center justify-between pt-3 border-t border-slate-50">
                 <div className="flex gap-1.5">
-                   {script.match.slice(0, 2).map((m, i) => (
+                   {matches.slice(0, 2).map((m, i) => (
                      <span key={i} className="text-xs bg-slate-50 text-slate-500 px-2 py-1 rounded border border-slate-100 max-w-[100px] truncate" title={m}>
                        {m}
                      </span>
                    ))}
-                   {script.match.length > 2 && <span className="text-xs text-slate-500 px-1 py-1">+{script.match.length - 2}</span>}
+                   {matches.length > 2 && <span className="text-xs text-slate-500 px-1 py-1">+{matches.length - 2}</span>}
                 </div>
                 
                 <div className="flex gap-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
@@ -345,7 +372,8 @@ const ScriptList: React.FC<ScriptListProps> = ({ onEdit }) => {
                 </div>
               </div>
             </div>
-          ))
+            );
+          })
         )}
       </div>
     </div>
