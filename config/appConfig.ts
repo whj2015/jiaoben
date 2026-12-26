@@ -65,13 +65,13 @@ export const buildDefaultScriptTemplate = (
 
 export const APP_CONFIG = {
   APP_NAME: 'EdgeGenius',
-  APP_VERSION: '4.1.0',
+  APP_VERSION: '4.2.0',
   
   GITHUB: {
     DEFAULT_REPO_NAME: 'jiaoben-scripts',
     DEFAULT_REPO_DESCRIPTION: 'EdgeGenius 脚本同步仓库',
     API_BASE: 'https://api.github.com',
-    USER_AGENT: 'EdgeGenius/4.1.0'
+    USER_AGENT: 'EdgeGenius/4.2.0'
   },
 
   SCRIPT: {

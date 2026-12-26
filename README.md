@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/TailwindCSS-3.4.1-06B6D4?logo=tailwindcss" alt="TailwindCSS">
   <img src="https://img.shields.io/badge/Vite-5.1.6-646CFF?logo=vite" alt="Vite">
   <img src="https://img.shields.io/badge/Manifest-V3-blue?logo=googlechrome" alt="Manifest V3">
-  <img src="https://img.shields.io/badge/version-4.1.0-blue" alt="Version 4.1.0">
+  <img src="https://img.shields.io/badge/version-4.2.0-blue" alt="Version 4.2.0">
 </p>
 
 <p align="center">
@@ -115,7 +115,7 @@
 - **DeepSeek（默认）**：打开 **设置 (Settings)** 页面，选择 DeepSeek 并填入 API Key；首次使用必须配置，否则生成会提示缺少 Key。
 - **自定义模型**：选择自定义提供商，填写 OpenAI 兼容的接口地址、API Key 与模型名。
 
-> 当前版本 **4.1.0** 不包含 Google Gemini 支持；旧版本保存过 GOOGLE provider 的用户会自动回退到 DeepSeek，并提示需要重新配置 API Key。
+> 当前版本 **4.2.0** 不包含 Google Gemini 支持；旧版本保存过 GOOGLE provider 的用户会自动回退到 DeepSeek，并提示需要重新配置 API Key。
 
 | 提供商 | 获取地址 |
 |--------|----------|
@@ -262,7 +262,7 @@ jiaoben/
 
 ## 🔧 Tampermonkey 兼容性
 
-EdgeGenius 4.1.0 按 Tampermonkey 的语义实现脚本导入与运行兼容层，常见 `.user.js` 脚本可直接导入使用。
+EdgeGenius 4.2.0 按 Tampermonkey 的语义实现脚本导入与运行兼容层，常见 `.user.js` 脚本可直接导入使用。
 
 ### 支持的元数据指令
 

@@ -5,8 +5,9 @@ import ScriptEditor from './components/ScriptEditor';
 import SettingsView from './components/SettingsView';
 import ErrorBoundary from './components/ErrorBoundary';
 import { ToastProvider, useToast } from './components/Toast';
+import UserScriptsPermissionBanner from './components/UserScriptsPermissionBanner';
 import { ViewState, UserScript, GitHubUser } from './types';
-import { Eye, AlertTriangle, Loader2 } from 'lucide-react';
+import { Eye, Loader2 } from 'lucide-react';
 import {
   getScripts,
   registerAutoSyncHandler
@@ -22,15 +23,9 @@ import { refreshCloudCacheFromRepo } from './services/syncService';
 import { LanguageProvider, useTranslation } from './utils/i18n';
 import { formatAIProgress } from './utils/aiProgress';
 import { AIGenerationProvider, useAIGeneration } from './hooks/useAIGeneration';
+import { UserScriptsPermissionProvider } from './hooks/useUserScriptsPermission';
 import { addCloudScriptName, clearCloudCache, removeCloudScriptName } from './utils/cloudCache';
 import { clearEditorDraft } from './utils/editorDraft';
-
-/** 检测当前运行环境是否可用原生用户脚本 API（权限未开或浏览器不支持时为 false） */
-const hasUserScriptsApi = (): boolean => {
-  if (typeof chrome === 'undefined') return false;
-  const api = (chrome as unknown as { userScripts?: { register?: unknown } }).userScripts;
-  return Boolean(api && typeof api.register === 'function');
-};
 
 const AIGenerationIndicator: React.FC<{ onViewScript?: (scriptId: string | null) => void }> = ({ onViewScript }) => {
   const { status } = useAIGeneration();
@@ -83,32 +78,6 @@ const AIGenerationIndicator: React.FC<{ onViewScript?: (scriptId: string | null)
           {t('viewProgress')}
         </button>
       </div>
-    </div>
-  );
-};
-
-const UserScriptsPermissionBanner: React.FC = () => {
-  const { t } = useTranslation();
-  const [available, setAvailable] = useState<boolean>(() => hasUserScriptsApi());
-
-  if (available) return null;
-
-  return (
-    <div
-      role="alert"
-      className="shrink-0 flex items-start gap-2 px-3 py-2 bg-amber-50 border-b border-amber-200 text-amber-800"
-    >
-      <AlertTriangle size={16} className="text-amber-500 shrink-0 mt-0.5" />
-      <div className="flex-1 min-w-0">
-        <p className="text-xs font-bold">{t('devModeTitle')}</p>
-        <p className="text-[13px] leading-4 mt-0.5">{t('devModeDesc')}</p>
-      </div>
-      <button type="button"
-        onClick={() => setAvailable(hasUserScriptsApi())}
-        className="shrink-0 text-[13px] font-medium px-2 py-1 rounded border border-amber-300 bg-white/70 hover:bg-white transition-colors"
-      >
-        {t('userScriptsRecheck')}
-      </button>
     </div>
   );
 };
@@ -290,7 +259,7 @@ const MainApp: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full w-full bg-slate-50 text-slate-800">
-      <UserScriptsPermissionBanner />
+      {view !== ViewState.SETTINGS && <UserScriptsPermissionBanner />}
       <Header 
         currentView={view} 
         setView={handleSetView} 
@@ -331,9 +300,11 @@ export default function App() {
     <LanguageProvider>
       <ErrorBoundary>
         <ToastProvider>
-          <AIGenerationProvider>
-            <MainApp />
-          </AIGenerationProvider>
+          <UserScriptsPermissionProvider>
+            <AIGenerationProvider>
+              <MainApp />
+            </AIGenerationProvider>
+          </UserScriptsPermissionProvider>
         </ToastProvider>
       </ErrorBoundary>
     </LanguageProvider>

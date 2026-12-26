@@ -4,6 +4,7 @@ import React from 'react';
 import { AIProvider, GitHubUser } from '../types';
 import { LanguageProvider } from '../utils/i18n';
 import { ToastProvider } from '../components/Toast';
+import { UserScriptsPermissionProvider } from '../hooks/useUserScriptsPermission';
 import SettingsView from '../components/SettingsView';
 
 const mocks = vi.hoisted(() => ({
@@ -76,7 +77,9 @@ const renderSettings = (props: Partial<React.ComponentProps<typeof SettingsView>
   const wrap = (nextProps: Partial<React.ComponentProps<typeof SettingsView>>) => (
     <LanguageProvider>
       <ToastProvider>
-        <SettingsView {...merged} {...nextProps} />
+        <UserScriptsPermissionProvider>
+          <SettingsView {...merged} {...nextProps} />
+        </UserScriptsPermissionProvider>
       </ToastProvider>
     </LanguageProvider>
   );
@@ -302,7 +305,7 @@ describe('SettingsView', () => {
     };
 
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: '打开扩展管理页' }));
+    fireEvent.click(screen.getByRole('button', { name: '去开启' }));
     await waitFor(() => expect(create).toHaveBeenCalledWith({ url: EXTENSION_URL }));
     expect(writeText).not.toHaveBeenCalled();
   });
@@ -316,7 +319,7 @@ describe('SettingsView', () => {
     };
 
     renderSettings();
-    fireEvent.click(screen.getByRole('button', { name: '打开扩展管理页' }));
+    fireEvent.click(screen.getByRole('button', { name: '去开启' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(EXTENSION_URL));
     expect(await screen.findByText('链接已复制，粘贴到地址栏打开')).toBeTruthy();
   });

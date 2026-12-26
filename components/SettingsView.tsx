@@ -35,16 +35,17 @@ import { getStoredToken, loginWithToken } from '../services/githubAuth';
 import { isAllowedCustomApiUrl } from '../services/ai/http';
 import {
   copyTextToClipboard,
-  getExtensionId,
-  openExtensionManagementPageFor
+  getExtensionId
 } from '../services/extensionManagement';
 import { translateError, translateGitHubError, useTranslation } from '../utils/i18n';
 import { AppError, ErrorCodes } from '../utils/errors';
 import { diffLines } from '../utils/simpleDiff';
 import { SyncConflict } from '../domain/syncConflict';
 import { useGitHubSync } from '../hooks/useGitHubSync';
+import { useUserScriptsPermission } from '../hooks/useUserScriptsPermission';
 import { useToast } from './Toast';
 import GitHubSync from './GitHubSync';
+import UserScriptsPermissionGuide from './UserScriptsPermissionGuide';
 
 const MAX_CONFLICT_DIFF_LINES = 40;
 
@@ -103,6 +104,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   gitHubUserRef.current = gitHubUser;
   const { t, language, setLanguage } = useTranslation();
   const { showToast } = useToast();
+  const { available: userScriptsAvailable, recheck: recheckUserScripts } = useUserScriptsPermission();
   const {
     syncProgress,
     syncResult,
@@ -250,18 +252,6 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     try {
       await copyTextToClipboard(extensionId);
       showToast(t('extensionIdCopied'), 'success');
-    } catch {
-      showToast(t('copyFailed'), 'error');
-    }
-  };
-
-  const handleOpenExtensionManagement = async () => {
-    if (!extensionId) return;
-    try {
-      const result = await openExtensionManagementPageFor(extensionId);
-      if (result === 'copied') {
-        showToast(t('extensionLinkCopied'), 'success');
-      }
     } catch {
       showToast(t('copyFailed'), 'error');
     }
@@ -667,25 +657,19 @@ const SettingsView: React.FC<SettingsViewProps> = ({
               </button>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={() => { void handleOpenExtensionManagement(); }}
-            disabled={!extensionId}
-            aria-label={t('openExtensionManagement')}
-            className="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-          >
-            <ExternalLink size={16} />
-            <span>{t('openExtensionManagement')}</span>
-          </button>
+          {!userScriptsAvailable && (
+            <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3">
+              <div className="flex items-start gap-2">
+                <AlertTriangle size={16} className="text-amber-500 shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-bold text-amber-800">{t('devModeTitle')}</p>
+                  <p className="text-[13px] text-amber-800 leading-4 mt-0.5">{t('devModeDesc')}</p>
+                  <UserScriptsPermissionGuide onRecheck={recheckUserScripts} className="mt-2" />
+                </div>
+              </div>
+            </div>
+          )}
           <p className="text-xs text-slate-500 leading-4">{t('extensionDebugDesc')}</p>
-        </div>
-      </div>
-
-      <div className="p-3 bg-amber-50 rounded-lg border border-amber-100 flex gap-2 items-start">
-        <AlertTriangle size={16} className="text-amber-500 shrink-0 mt-0.5" />
-        <div>
-          <p className="text-[13px] font-bold text-amber-700">{t('devModeTitle')}</p>
-          <p className="text-xs text-amber-700 leading-4">{t('devModeDesc')}</p>
         </div>
       </div>
     </div>
