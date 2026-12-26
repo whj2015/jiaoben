@@ -17,7 +17,9 @@ import {
   Check,
   X,
   Loader2,
-  ArrowLeft
+  ArrowLeft,
+  Copy,
+  Puzzle
 } from 'lucide-react';
 import { exportBackup, importScripts } from '../services/scriptService';
 import {
@@ -31,6 +33,11 @@ import {
 } from '../services/settingsService';
 import { getStoredToken, loginWithToken } from '../services/githubAuth';
 import { isAllowedCustomApiUrl } from '../services/ai/http';
+import {
+  copyTextToClipboard,
+  getExtensionId,
+  openExtensionManagementPageFor
+} from '../services/extensionManagement';
 import { translateError, translateGitHubError, useTranslation } from '../utils/i18n';
 import { AppError, ErrorCodes } from '../utils/errors';
 import { diffLines } from '../utils/simpleDiff';
@@ -87,6 +94,7 @@ const SettingsView: React.FC<SettingsViewProps> = ({
   const [isValidating, setIsValidating] = useState(false);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [customConfig, setCustomConfig] = useState<CustomAIConfig>({ apiUrl: '', apiKey: '', model: '' });
+  const [extensionId] = useState(() => getExtensionId());
   const fileInputRef = useRef<HTMLInputElement>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -235,6 +243,28 @@ const SettingsView: React.FC<SettingsViewProps> = ({
     setLoginError(null);
     resetSync();
     onGitHubLogout();
+  };
+
+  const handleCopyExtensionId = async () => {
+    if (!extensionId) return;
+    try {
+      await copyTextToClipboard(extensionId);
+      showToast(t('extensionIdCopied'), 'success');
+    } catch {
+      showToast(t('copyFailed'), 'error');
+    }
+  };
+
+  const handleOpenExtensionManagement = async () => {
+    if (!extensionId) return;
+    try {
+      const result = await openExtensionManagementPageFor(extensionId);
+      if (result === 'copied') {
+        showToast(t('extensionLinkCopied'), 'success');
+      }
+    } catch {
+      showToast(t('copyFailed'), 'error');
+    }
   };
 
   const handleImport = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -603,6 +633,51 @@ const SettingsView: React.FC<SettingsViewProps> = ({
             <option value={Language.JA}>日本語</option>
             <option value={Language.ES}>Español</option>
           </select>
+        </div>
+      </div>
+
+      {/* Extension & Debug */}
+      <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+        <div className="p-4 border-b border-slate-100 bg-slate-50/50 flex items-center gap-2">
+          <Puzzle size={18} className="text-violet-600" />
+          <h3 className="font-bold text-sm text-slate-700">{t('extensionDebug')}</h3>
+        </div>
+        <div className="p-4 space-y-3">
+          <div>
+            <span id="extension-id-label" className="text-xs text-slate-500 mb-1 block">
+              {t('extensionIdLabel')}
+            </span>
+            <div className="flex items-center gap-2" role="group" aria-labelledby="extension-id-label">
+              <code
+                data-testid="extension-id"
+                className="flex-1 min-w-0 truncate px-3 py-2 text-xs font-mono bg-slate-50 border border-slate-200 rounded-lg text-slate-700"
+                title={extensionId || t('extensionIdUnavailable')}
+              >
+                {extensionId || t('extensionIdUnavailable')}
+              </code>
+              <button
+                type="button"
+                onClick={() => { void handleCopyExtensionId(); }}
+                disabled={!extensionId}
+                aria-label={t('copyExtensionId')}
+                title={t('copyExtensionId')}
+                className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 hover:border-slate-300 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                <Copy size={16} />
+              </button>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => { void handleOpenExtensionManagement(); }}
+            disabled={!extensionId}
+            aria-label={t('openExtensionManagement')}
+            className="w-full flex items-center justify-center gap-2 py-2.5 bg-slate-800 hover:bg-slate-900 text-white rounded-lg text-xs font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <ExternalLink size={16} />
+            <span>{t('openExtensionManagement')}</span>
+          </button>
+          <p className="text-xs text-slate-500 leading-4">{t('extensionDebugDesc')}</p>
         </div>
       </div>
 

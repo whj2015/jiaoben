@@ -1,6 +1,6 @@
-# EdgeGenius 4.0.10 真机冒烟清单
+# EdgeGenius 4.1.0 真机冒烟清单
 
-> 适用版本：**4.0.10**（dist/manifest.json 应为 `4.0.10`）
+> 适用版本：**4.1.0**（dist/manifest.json 应为 `4.1.0`）
 > 文档性质：人工回归清单，只描述验证步骤与预期，不代表代码改动。
 > 建议一次性完整执行；每条的「实际结果」留空，现场勾选并补备注。
 
@@ -8,7 +8,7 @@
 
 ## 0. 环境准备（先做这几步，后面都依赖）
 
-1. **构建产物**：在仓库根目录执行 `npm run verify`（边界检查 + 类型检查 + 单测 + 构建 + `scripts/check-build.mjs` 产物检查），确认 `dist/manifest.json` 的 `version` 为 `4.0.10`；也可单独执行 `npm run build` 后再跑 `npm run check:build`，确认 `background.js` / `content.js` 无顶层 import/export 且通过 `node --check`。
+1. **构建产物**：在仓库根目录执行 `npm run verify`（边界检查 + 类型检查 + 单测 + 构建 + `scripts/check-build.mjs` 产物检查），确认 `dist/manifest.json` 的 `version` 为 `4.1.0`；也可单独执行 `npm run build` 后再跑 `npm run check:build`，确认 `background.js` / `content.js` 无顶层 import/export 且通过 `node --check`。
 2. **浏览器**：Chrome/Edge 较新版本（`chrome.userScripts` 需要 Chrome 138+ 或已开放该 API 的版本；旧版本只能走回退注入）。
 3. **加载扩展**：打开 `chrome://extensions`（Edge 为 `edge://extensions`）→ 打开「开发者模式」→「加载已解压的扩展程序」→ 选择 `dist/` 目录。
 4. **开启用户脚本权限**：扩展详情页 → 打开「允许用户脚本 / Allow User Scripts」开关。**这是 MV3 原生注入链路的前提**，关闭时扩展会退回 `executeScript` 注入（见 1.2）。
@@ -20,7 +20,7 @@
    - AI 部分需要：DeepSeek API Key、一个 OpenAI 兼容端点（或本地 mock，见附录 A）。
 7. **数据备份**：进入扩展 → 设置 →「备份」，先导出一份 JSON，避免验证过程中误删脚本。
 
-> 提示：清单中「预期结果」以当前 4.0.10 代码实现为准；若实际与预期不同，先记录现象再判定，不要直接改数据掩盖问题。
+> 提示：清单中「预期结果」以当前 4.1.0 代码实现为准；若实际与预期不同，先记录现象再判定，不要直接改数据掩盖问题。
 
 ---
 
@@ -29,10 +29,10 @@
 ### 1.1 安装与基础可用性
 - **前置条件**：已完成第 0 节第 1–4 步。
 - **操作步骤**：
-  1. 扩展详情页确认名称、版本显示 **4.0.10**，无「错误」红色提示。
+  1. 扩展详情页确认名称、版本显示 **4.1.0**，无「错误」红色提示。
   2. 点击工具栏图标打开 popup，确认页面正常渲染、无空白。
   3. 打开「脚本库」，确认列表能加载（空列表显示「暂无脚本」）。
-- **预期结果**：扩展加载无报错；popup 正常；版本显示 4.0.10；列表可加载。
+- **预期结果**：扩展加载无报错；popup 正常；版本显示 4.1.0；列表可加载。
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
 
 ### 1.2 未开启「用户脚本」权限时的降级
@@ -170,7 +170,7 @@
 
 ### 3.8 GM_info
 - **操作步骤**：打印 `GM_info`。
-- **预期结果**：`scriptHandler === 'EdgeGenius'`，`version === '4.0.10'`，`script.name/matches/grant/run-at` 与脚本元数据一致。
+- **预期结果**：`scriptHandler === 'EdgeGenius'`，`version === '4.1.0'`，`script.name/matches/grant/run-at` 与脚本元数据一致。
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
 
 ### 3.9 GM 通道（原生 runtime 直连 vs 回退）与日志开关
@@ -318,7 +318,7 @@
 ## 7. AI（DeepSeek / CUSTOM × 新建 / 改写）
 
 > 进入方式：脚本库 →「新建」或打开已有脚本 → 编辑区底部输入需求 →「生成」。
-> 4.0.10 不包含 Google Gemini：设置页只有 DeepSeek 与自定义两个选项，默认 DeepSeek；默认 provider 必须配置 Key 才能生成。
+> 4.1.0 不包含 Google Gemini：设置页只有 DeepSeek 与自定义两个选项，默认 DeepSeek；默认 provider 必须配置 Key 才能生成。
 
 ### 7.1 DeepSeek × 新建
 - **前置条件**：设置 → AI 模型选「DeepSeek」→ 填入有效 Key → 保存；不填错误 Key。
@@ -348,7 +348,7 @@
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
 
 ### 7.5 旧 GOOGLE 数据迁移
-- **前置条件**：把 provider 存成旧值 GOOGLE（或在 storage.local 手动写入 `ai_provider: "GOOGLE"`），再升级到 4.0.10。
+- **前置条件**：把 provider 存成旧值 GOOGLE（或在 storage.local 手动写入 `ai_provider: "GOOGLE"`），再升级到 4.1.0。
 - **操作步骤**：打开设置页 → 观察 AI 模型选择与提示；随后不做任何配置，直接新建脚本生成一次。
 - **预期结果**：设置页自动选中 DeepSeek，并出现「Gemini 支持已移除，已切换为 DeepSeek，请配置 Key」的提示；未配置 Key 时生成提示缺少 API Key，不出现无法处理的异常或白屏；填写 Key 后可正常生成。
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
@@ -448,13 +448,28 @@
 - **预期结果**：ConfirmDialog 初始聚焦确认按钮，Tab / Shift+Tab 在弹窗内焦点循环，Esc 关闭并恢复焦点；GitHub 下拉按钮有 `aria-expanded`/`aria-haspopup`，登出弹层具备 `role="dialog"`/`aria-modal`/标题描述关联，Esc 可关闭且不触发登出；所有按钮均显式 `type="button"`（不会在表单中误提交）。
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
 
+### 8.9 扩展 ID 与快速打开扩展管理页（4.1.0）
+- **前置条件**：已完成第 0 节构建并以「加载已解压」方式加载 `dist/`；打开设置页。
+- **操作步骤**：
+  1. 在设置页底部找到「扩展与调试」区块，查看显示的扩展 ID，与扩展详情页（`edge://extensions` → 详情）中的 ID 核对；点击 ID 旁边的复制按钮，粘贴到记事本确认内容一致。
+  2. 点击「打开扩展管理页」按钮，观察浏览器是否直接打开 `edge://extensions/?id=<扩展 ID>` 的扩展详情页。
+  3. 模拟浏览器拒绝打开特权页：在设置页控制台临时把 `chrome.tabs.create` 替换为抛错或返回 `undefined` 的实现，再点击「打开扩展管理页」；随后把剪贴板内容粘贴到地址栏访问。
+  4. 阅读区块说明，确认点明「加载已解压」安装的扩展 ID 由 dist 目录绝对路径决定，以及在扩展详情页打开「允许用户脚本」与下方权限提示条呼应。
+  5. 把界面语言依次切到 EN/JA/ES，检查区块标题、ID 标签、复制按钮、打开按钮、说明文字与两种 toast；用键盘 Tab 检查按钮可聚焦，并在 DevTools 中确认按钮为 `type="button"` 且带 `aria-label`。
+- **预期结果**：
+  - 显示的扩展 ID 与扩展详情页一致（`chrome.runtime.id`）；点击复制按钮后剪贴板为该 ID，并弹出「扩展 ID 已复制」提示。
+  - 浏览器允许打开特权页时直接进入扩展详情页，不弹退化提示；浏览器拒绝（`chrome.tabs.create` 抛错或返回 `undefined`）时自动复制 `edge://extensions/?id=<扩展 ID>`，并弹出「链接已复制，粘贴到地址栏打开」提示，粘贴到地址栏可打开对应详情页。
+  - 说明文字包含「加载已解压」ID 由 dist 路径决定与「允许用户脚本」入口；四语言文案完整、无残留 key；复制与打开按钮均为 `type="button"` 且有 `aria-label`/`title`；在无扩展 ID 的非扩展环境显示「不可用」并禁用按钮。
+  - `manifest.json` **未新增 `key` 字段**、未新增权限；原有脚本数据仍挂在当前扩展 ID 下。
+- **实际结果**：☐ 通过　☐ 失败　备注：____________________
+
 ---
 
 ## 9. 版本确认
 
 ### 9.1 构建产物版本
 - **操作步骤**：查看 `dist/manifest.json`；打开扩展详情页；在页面控制台读取 `GM_info.version`（用 3.8 的探针脚本）。
-- **预期结果**：`dist/manifest.json`、扩展详情页、`GM_info.version` 均为 **4.0.10**；`package.json`、根 `manifest.json`、`config/appConfig.ts`、`package-lock.json` 的版本一致（4.0.10）。
+- **预期结果**：`dist/manifest.json`、扩展详情页、`GM_info.version` 均为 **4.1.0**；`package.json`、根 `manifest.json`、`config/appConfig.ts`、`package-lock.json` 的版本一致（4.1.0）。
 - **实际结果**：☐ 通过　☐ 失败　备注：____________________
 
 ---
@@ -471,7 +486,7 @@
 6. **未声明 `@match` / `@include` 的脚本仍按全站运行**（`*://*/*`，沿用旧版本行为）；只声明 `@include` 的脚本已按 6.2 收窄，不要混淆这两种情况。
 7. **`GM_xmlhttpRequest` 不派发 `onprogress`**：当前只支持 onload/onerror/ontimeout/onabort 与 `responseType`，进度事件不会触发（4.6）。
 8. **`unsafeWindow` 指向隔离上下文的 `window`**：脚本读不到页面主世界自定义的全局变量，与 Tampermonkey 的语义不同。
-9. **Gemini 已移除**：4.0.10 不提供服务端 Gemini 代理；旧 GOOGLE provider 会回退为 DeepSeek 并要求配置 Key，属于预期迁移行为，不是缺陷。
+9. **Gemini 已移除**：4.1.0 不提供服务端 Gemini 代理；旧 GOOGLE provider 会回退为 DeepSeek 并要求配置 Key，属于预期迁移行为，不是缺陷。
 10. **SPA 注入策略**：原生 `chrome.userScripts` 生效时，SPA 路由变化不再做内联回退重注入（4.0.10 行为：整页导航由原生 API 负责，SW 控制台会打印跳过原因）；原生不可用时的回退路径在**同一文档内按脚本 id 去重**：已注入过的脚本在 SPA 路由变化后不重复执行，只有新匹配且尚未注入的脚本执行一次，整页刷新会重置去重集合；该回退路径在严格 CSP 站点仍可能被拦截。
 11. **GM 日志持久化默认关闭**：`GM_log` 始终输出到页面控制台，但写入 storage 的脚本日志默认关闭；需要时手动设置 `chrome.storage.local.set({ script_logs_enabled: true })`，否则不会在 storage 中看到日志记录（3.9）。
 12. **列表云徽标依赖缓存**：列表只读 `github_cloud_files_cache`，不逐个请求 GitHub；外部在 GitHub 网页端直接增删文件不会实时反映，需重新打开 popup 或触发一次同步刷新（8.7）。

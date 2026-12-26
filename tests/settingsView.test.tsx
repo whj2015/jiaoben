@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import React from 'react';
 import { AIProvider, GitHubUser } from '../types';
@@ -87,7 +87,24 @@ const renderSettings = (props: Partial<React.ComponentProps<typeof SettingsView>
   };
 };
 
+const EXTENSION_ID = 'abcdefghijklmnopabcdefghijklmnop';
+const EXTENSION_URL = `edge://extensions/?id=${EXTENSION_ID}`;
+
+const stubClipboard = () => {
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText },
+    configurable: true
+  });
+  return writeText;
+};
+
 describe('SettingsView', () => {
+  afterEach(() => {
+    delete (globalThis as { chrome?: unknown }).chrome;
+    delete (navigator as { clipboard?: unknown }).clipboard;
+  });
+
   beforeEach(() => {
     vi.resetAllMocks();
     localStorage.clear();
@@ -262,5 +279,45 @@ describe('SettingsView', () => {
 
     fireEvent.click(screen.getByText('用云端覆盖'));
     expect(mocks.sync.overwriteConflicts).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the extension id and copies it to the clipboard', async () => {
+    const writeText = stubClipboard();
+    (globalThis as { chrome?: unknown }).chrome = { runtime: { id: EXTENSION_ID } };
+
+    renderSettings();
+    expect(screen.getByTestId('extension-id').textContent).toBe(EXTENSION_ID);
+
+    fireEvent.click(screen.getByRole('button', { name: '复制扩展 ID' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(EXTENSION_ID));
+    expect(await screen.findByText('扩展 ID 已复制')).toBeTruthy();
+  });
+
+  it('opens the extension management page via chrome.tabs.create', async () => {
+    const writeText = stubClipboard();
+    const create = vi.fn(async () => ({ id: 1 }));
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: { id: EXTENSION_ID },
+      tabs: { create }
+    };
+
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: '打开扩展管理页' }));
+    await waitFor(() => expect(create).toHaveBeenCalledWith({ url: EXTENSION_URL }));
+    expect(writeText).not.toHaveBeenCalled();
+  });
+
+  it('falls back to copying the link and shows a toast when opening is rejected', async () => {
+    const writeText = stubClipboard();
+    const create = vi.fn(async () => undefined);
+    (globalThis as { chrome?: unknown }).chrome = {
+      runtime: { id: EXTENSION_ID },
+      tabs: { create }
+    };
+
+    renderSettings();
+    fireEvent.click(screen.getByRole('button', { name: '打开扩展管理页' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(EXTENSION_URL));
+    expect(await screen.findByText('链接已复制，粘贴到地址栏打开')).toBeTruthy();
   });
 });
