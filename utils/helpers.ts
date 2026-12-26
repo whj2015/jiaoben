@@ -1,3 +1,5 @@
+import { APP_CONFIG } from '../config/appConfig';
+import { Language } from '../types';
 export const escapeHtml = (unsafe: string): string => {
   if (!unsafe) return '';
   return unsafe
@@ -13,16 +15,14 @@ export const validateFilename = (filename: string, maxLength: number = 200): boo
   if (filename.trim().length === 0) return false;
   if (filename.length > maxLength) return false;
   
-  const invalidChars = /[<>:"/\\|?*\x00-\x1F\x7F]/;
-  if (invalidChars.test(filename)) return false;
-  
-  const reservedNames = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
-  if (reservedNames.test(filename.split('.')[0])) return false;
+  // @name 仅限制控制字符；文件名清洗交给 toScriptFileName 统一处理
+  const controlChars = /[\x00-\x1F\x7F]/;
+  if (controlChars.test(filename)) return false;
   
   return true;
 };
 
-export const validateScriptCode = (code: string, maxSize: number = 1024 * 1024): { valid: boolean; error?: string } => {
+export const validateScriptCode = (code: string, maxSize: number = APP_CONFIG.SCRIPT.MAX_SIZE): { valid: boolean; error?: string } => {
   if (!code || typeof code !== 'string') {
     return { valid: false, error: '代码不能为空' };
   }
@@ -42,9 +42,16 @@ export const generateUniqueId = (): string => {
   return Date.now().toString() + Math.random().toString(36).substring(2, 9);
 };
 
-export const formatTimestamp = (timestamp: number): string => {
+const TIMESTAMP_LOCALES: Record<Language, string> = {
+  [Language.ZH_CN]: 'zh-CN',
+  [Language.EN]: 'en-US',
+  [Language.JA]: 'ja-JP',
+  [Language.ES]: 'es-ES'
+};
+
+export const formatTimestamp = (timestamp: number, language: Language = Language.ZH_CN): string => {
   if (!timestamp) return '--/--';
-  return new Date(timestamp).toLocaleString('zh-CN', {
+  return new Date(timestamp).toLocaleString(TIMESTAMP_LOCALES[language] || 'zh-CN', {
     month: 'numeric',
     day: 'numeric',
     hour: '2-digit',

@@ -3,100 +3,109 @@
  * 使用 Web Crypto API 提供安全的加密解密功能
  */
 
-const getEncryptionKey = (): string => {
+const STORAGE_KEY = 'edgegenius_device_key';
+
+let memoryKey: string | null = null;
+let keyPromise: Promise<string> | null = null;
+
+const hasChromeLocalStorage = (): boolean =>
+  typeof chrome !== 'undefined' && !!chrome.storage && !!chrome.storage.local;
+
+const readLegacyLocalStorageKey = (): string | null => {
+  if (typeof localStorage === 'undefined' || !localStorage.getItem) return null;
+  try {
+    return localStorage.getItem(STORAGE_KEY);
+  } catch (error) {
+    console.warn('[Encryption] Failed to read legacy localStorage key:', error);
+    return null;
+  }
+};
+
+const removeLegacyLocalStorageKey = (): void => {
+  if (typeof localStorage === 'undefined' || !localStorage.removeItem) return;
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch (error) {
+    console.warn('[Encryption] Failed to remove legacy localStorage key:', error);
+  }
+};
+
+const writeLegacyLocalStorageKey = (key: string): void => {
+  if (typeof localStorage === 'undefined' || !localStorage.setItem) return;
+  try {
+    localStorage.setItem(STORAGE_KEY, key);
+  } catch (error) {
+    console.warn('[Encryption] Failed to store device key:', error);
+  }
+};
+
+/**
+ * 设备密钥唯一事实源：扩展环境只使用 chrome.storage.local。
+ * - popup 旧 localStorage 密钥迁移一次后删除，避免再次从旧值复活；
+ * - 并发调用共享同一个 Promise；
+ * - 不读取 chrome.storage.sync，避免清空后旧值复活。
+ */
+export async function ensureEncryptionKey(): Promise<string> {
   if (typeof process !== 'undefined' && process.env?.ENCRYPTION_KEY) {
     return process.env.ENCRYPTION_KEY;
   }
-  return getDeviceSpecificKey();
-};
-
-let memoryKey: string | null = null;
-
-const STORAGE_KEY = 'edgegenius_device_key';
-
-const getDeviceSpecificKey = (): string => {
   if (memoryKey) {
     return memoryKey;
   }
-  
-  if (typeof localStorage !== 'undefined' && localStorage.getItem) {
-    try {
-      const existingKey = localStorage.getItem(STORAGE_KEY);
-      if (existingKey) {
-        memoryKey = existingKey;
-        syncKeyToChromeStorage(existingKey);
-        return existingKey;
+  if (!keyPromise) {
+    keyPromise = (async () => {
+      if (hasChromeLocalStorage()) {
+        try {
+          const result = await chrome.storage.local.get([STORAGE_KEY]);
+          const stored = result?.[STORAGE_KEY] as string | undefined;
+          const legacy = readLegacyLocalStorageKey();
+          if (stored) {
+            if (legacy) removeLegacyLocalStorageKey();
+            memoryKey = stored;
+            return stored;
+          }
+          if (legacy) {
+            await chrome.storage.local.set({ [STORAGE_KEY]: legacy });
+            removeLegacyLocalStorageKey();
+            memoryKey = legacy;
+            return legacy;
+          }
+          const newKey = generateRandomKey();
+          await chrome.storage.local.set({ [STORAGE_KEY]: newKey });
+          memoryKey = newKey;
+          return newKey;
+        } catch (error) {
+          console.warn('[Encryption] Failed to access chrome.storage.local, falling back to localStorage:', error);
+        }
       }
-    } catch (e) {
-      console.warn('[Encryption] Failed to read from localStorage:', e);
-    }
-  }
-  
-  const newKey = generateRandomKey();
-  memoryKey = newKey;
-  
-  if (typeof localStorage !== 'undefined' && localStorage.setItem) {
-    try {
-      localStorage.setItem(STORAGE_KEY, newKey);
-    } catch (e) {
-      console.warn('[Encryption] Failed to store device key:', e);
-    }
-  }
-  
-  syncKeyToChromeStorage(newKey);
-  
-  return newKey;
-};
 
-const syncKeyToChromeStorage = async (key: string): Promise<void> => {
-  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-    try {
-      await chrome.storage.local.set({ [STORAGE_KEY]: key });
-    } catch (e) {
-      console.warn('[Encryption] Failed to sync key to chrome.storage:', e);
-    }
-  }
-};
-
-export async function getDeviceKeyForServiceWorker(): Promise<string> {
-  if (memoryKey) {
-    return memoryKey;
-  }
-  
-  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-    try {
-      const result = await chrome.storage.local.get([STORAGE_KEY]);
-      if (result[STORAGE_KEY]) {
-        memoryKey = result[STORAGE_KEY];
-        return result[STORAGE_KEY];
+      const legacy = readLegacyLocalStorageKey();
+      if (legacy) {
+        memoryKey = legacy;
+        return legacy;
       }
-      
       const newKey = generateRandomKey();
-      await chrome.storage.local.set({ [STORAGE_KEY]: newKey });
+      writeLegacyLocalStorageKey(newKey);
       memoryKey = newKey;
       return newKey;
-    } catch (e) {
-      console.warn('[Encryption] Failed to access chrome.storage:', e);
-    }
+    })().finally(() => {
+      keyPromise = null;
+    });
   }
-  
-  return getDeviceSpecificKey();
+  return keyPromise;
+}
+
+const getEncryptionKey = async (): Promise<string> => ensureEncryptionKey();
+
+export async function getDeviceKeyForServiceWorker(): Promise<string> {
+  return ensureEncryptionKey();
 }
 
 export async function initEncryptionKey(): Promise<void> {
-  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local && !memoryKey) {
-    try {
-      const result = await chrome.storage.local.get([STORAGE_KEY]);
-      if (result[STORAGE_KEY]) {
-        memoryKey = result[STORAGE_KEY];
-      } else {
-        const newKey = generateRandomKey();
-        await chrome.storage.local.set({ [STORAGE_KEY]: newKey });
-        memoryKey = newKey;
-      }
-    } catch (e) {
-      console.warn('[Encryption] Failed to initialize encryption key:', e);
-    }
+  try {
+    await ensureEncryptionKey();
+  } catch (error) {
+    console.warn('[Encryption] Failed to initialize encryption key:', error);
   }
 }
 
@@ -154,7 +163,7 @@ export async function encryptText(text: string, password?: string): Promise<stri
   try {
     const encoder = new TextEncoder();
     const data = encoder.encode(text);
-    const keyPassword = password || getEncryptionKey();
+    const keyPassword = password || await getEncryptionKey();
     const key = await deriveKey(keyPassword);
 
     const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -200,7 +209,7 @@ export async function decryptText(encrypted: string, password?: string): Promise
 
     const iv = combined.slice(0, 12);
     const encryptedData = combined.slice(12);
-    const keyPassword = password || getEncryptionKey();
+    const keyPassword = password || await getEncryptionKey();
     const key = await deriveKey(keyPassword);
 
     const decryptedData = await crypto.subtle.decrypt(

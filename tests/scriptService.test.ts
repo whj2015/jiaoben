@@ -1,8 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { 
   parseMetadata,
-  createScriptFromCode
+  createScriptFromCode,
+  saveScript,
+  deleteScript,
+  getScripts,
+  estimateUserScriptsBytes,
+  trimHistoryToBudget
 } from '../services/scriptService';
+import { ScriptVersion } from '../types';
 import { encryptText, decryptText } from '../utils/encryption';
 import { 
   validateFilename, 
@@ -38,6 +44,11 @@ describe('ScriptService - Security Functions', () => {
     it('should reject names exceeding max length', () => {
       const longName = 'A'.repeat(201);
       expect(validateFilename(longName)).toBe(false);
+    });
+
+    it('should allow colon and slash in @name', () => {
+      expect(validateFilename('Site: Tool / Helper')).toBe(true);
+      expect(validateFilename('a/b:c')).toBe(true);
     });
   });
 
@@ -133,16 +144,16 @@ console.log("test");`;
     expect(metadata.match).toEqual([]);
   });
 
-  it('should escape HTML in metadata', () => {
+  it('should keep raw metadata text without HTML escaping', () => {
     const code = `// ==UserScript==
-// @name         <script>alert("xss")</script>
+// @name         A & B <script>alert("xss")</script>
 // @description  Test & Description
 // ==/UserScript==`;
 
     const metadata = parseMetadata(code);
     
-    expect(metadata.name).toBe('&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;');
-    expect(metadata.description).toBe('Test &amp; Description');
+    expect(metadata.name).toBe('A & B <script>alert("xss")</script>');
+    expect(metadata.description).toBe('Test & Description');
   });
 });
 
@@ -225,5 +236,44 @@ describe('ScriptService - Edge Cases', () => {
     expect(metadata.match).toContain('*://example.com/*');
     expect(metadata.match).toContain('*://test.com/*');
     expect(metadata.match).toContain('*://demo.com/*');
+  });
+});
+
+
+describe('ScriptService - Storage and History', () => {
+  it('keeps user code verbatim when saving (does not strip <script>)', async () => {
+    const id = `verbatim-${Date.now()}`;
+    const code = `// ==UserScript==
+// @name         Verbatim Script
+// @match        *://example.com/*
+// ==/UserScript==
+const html = '<script>alert(1)</script>';
+console.log(html);`;
+    const script = createScriptFromCode(code, id);
+    try {
+      await saveScript(script, true);
+      const stored = (await getScripts()).find((item) => item.id === id);
+      expect(stored?.code).toBe(code);
+      expect(stored?.code).toContain('<script>alert(1)</script>');
+    } finally {
+      await deleteScript(id);
+    }
+  });
+
+  it('estimates user_scripts storage bytes including the storage wrapper', () => {
+    const scripts = [createScriptFromCode('console.log(1)', 'estimate-1')];
+    expect(estimateUserScriptsBytes(scripts)).toBeGreaterThan(JSON.stringify(scripts).length);
+  });
+
+  it('trims history by both count and total byte budget', () => {
+    const entry = (i: number, size: number): ScriptVersion => ({
+      timestamp: i,
+      version: `1.0.${i}`,
+      code: 'x'.repeat(size)
+    });
+    const history = [entry(3, 60), entry(2, 60), entry(1, 60)];
+    const entryBytes = JSON.stringify(history[0]).length;
+    expect(trimHistoryToBudget(history, 30, entryBytes * 2 + 1).map((item) => item.timestamp)).toEqual([3, 2]);
+    expect(trimHistoryToBudget(history, 1, 10000).map((item) => item.timestamp)).toEqual([3]);
   });
 });

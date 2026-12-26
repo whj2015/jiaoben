@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { UserScript, ScriptVersion } from '../types';
 import {
-  DEFAULT_SCRIPT_TEMPLATE,
   saveScript,
   getScripts,
   createScriptFromCode,
@@ -9,6 +8,10 @@ import {
   clearScriptHistory,
   exportScriptFile
 } from '../services/scriptService';
+import { buildDefaultScriptTemplate, APP_CONFIG } from '../config/appConfig';
+import { prepareVersionedCode } from '../domain/versioning';
+import { formatAIError, formatAIProgress } from '../utils/aiProgress';
+import { saveEditorDraft, loadEditorDraft, clearEditorDraft } from '../utils/editorDraft';
 import {
   startAIGeneration,
   getAIGenerationStatus,
@@ -43,21 +46,25 @@ import { useTranslation } from '../utils/i18n';
 import { diffLines, processDiffWithContext } from '../utils/simpleDiff';
 import { formatTimestamp } from '../utils/helpers';
 import { stripMarkdownCodeFences, getByteSize, formatBytes } from '../utils/aiCode';
-import { hasValidMetadata } from '../utils/metadata';
-import { useAIGeneration } from '../App';
+import { hasValidMetadata, parseScriptMetadata } from '../domain/metadata';
+import { useAIGeneration } from '../hooks/useAIGeneration';
 import { useToast } from './Toast';
-import { generateSecurityReport } from '../utils/scriptSecurity';
+import { generateSecurityReport } from '../domain/scriptSecurity';
 
-const MAX_SCRIPT_SIZE = 1024 * 1024;
+const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_PROMPT_LENGTH = 5000;
 const SAVE_STATUS_TIMEOUT = 2000;
 const MIN_CODE_LENGTH_FOR_UPDATE = 10;
+const SECURITY_SCAN_DEBOUNCE_MS = 250;
+const MAX_RENDERED_LINE_NUMBERS = 1000;
 
 interface ScriptEditorProps {
   initialScript?: UserScript | null;
   onSave: () => void;
   onCancel: () => void;
   onOpenSettings?: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  onRenameCloudCleanup?: (previousName: string) => void | Promise<void>;
 }
 
 interface PendingAIReview {
@@ -75,28 +82,16 @@ interface ParsedDisplayMeta {
 }
 
 function parseDisplayMetadata(code: string): ParsedDisplayMeta {
-  const hasHeader = hasValidMetadata(code);
-  if (!hasHeader) {
+  if (!hasValidMetadata(code)) {
     return { name: '', version: '', matchCount: 0, hasHeader: false };
   }
-  const blockMatch = code.match(/\/\/ ==UserScript==([\s\S]*?)\/\/ ==\/UserScript==/);
-  if (!blockMatch) {
-    return { name: '', version: '', matchCount: 0, hasHeader: false };
-  }
-  let name = '';
-  let version = '';
-  let matchCount = 0;
-  for (const rawLine of blockMatch[1].split('\n')) {
-    const line = rawLine.trim();
-    if (!line.startsWith('// @')) continue;
-    const parts = line.substring(4).split(/\s+/);
-    const key = parts[0];
-    const value = parts.slice(1).join(' ').trim();
-    if (key === 'name' && value) name = value;
-    else if (key === 'version' && value) version = value;
-    else if (key === 'match' && value) matchCount++;
-  }
-  return { name, version, matchCount, hasHeader: true };
+  const metadata = parseScriptMetadata(code);
+  return {
+    name: metadata.name || '',
+    version: metadata.version || '',
+    matchCount: metadata.match.length + metadata.include.length,
+    hasHeader: true
+  };
 }
 
 function computeDiffCounts(oldCode: string, newCode: string): { added: number; removed: number } {
@@ -110,13 +105,13 @@ function computeDiffCounts(oldCode: string, newCode: string): { added: number; r
   return { added, removed };
 }
 
-function buildMetadataHeader(domain: string, fallbackName: string): string {
+function buildMetadataHeader(domain: string, fallbackName: string, description: string): string {
   const matchRule = domain && domain.includes('.') ? `*://${domain}/*` : '*://*/*';
   return `// ==UserScript==
 // @name         ${fallbackName}
 // @namespace    https://www.acgline.org/
 // @version      0.1.0
-// @description  用户自定义脚本
+// @description  ${description}
 // @match        ${matchRule}
 // @grant        none
 // ==/UserScript==
@@ -176,7 +171,7 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
           <div
             key={`collapsed-${bIdx}`}
             onClick={() => setOnlyChanges(false)}
-            className="bg-slate-50 py-1.5 text-slate-400 text-center cursor-pointer hover:bg-slate-100 border-y border-slate-100 select-none text-[10px]"
+            className="bg-slate-50 py-1.5 text-slate-500 text-center cursor-pointer hover:bg-slate-100 border-y border-slate-100 select-none text-xs"
           >
             {t('linesHidden', { count: String(lineCount) })}
           </div>
@@ -192,13 +187,13 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
             key={`${bIdx}-${lIdx}`}
             className={`flex ${isAdded ? 'bg-emerald-50/70' : isRemoved ? 'bg-rose-50/70' : ''}`}
           >
-            <div className="w-14 flex-shrink-0 flex text-slate-400 select-none bg-slate-50 border-r border-slate-100 text-right pr-1.5 gap-1 tabular-nums text-[10px]">
+            <div className="w-14 flex-shrink-0 flex text-slate-500 select-none bg-slate-50 border-r border-slate-100 text-right pr-1.5 gap-1 tabular-nums text-xs">
               <span className="w-6">{currentOld ?? ''}</span>
               <span className="w-6">{currentNew ?? ''}</span>
             </div>
             <div className="flex-1 px-3 break-all whitespace-pre-wrap relative">
-              {isAdded && <span className="absolute left-1 text-emerald-600">+</span>}
-              {isRemoved && <span className="absolute left-1 text-rose-500">-</span>}
+              {isAdded && <span className="absolute left-1 text-emerald-700">+</span>}
+              {isRemoved && <span className="absolute left-1 text-rose-600">-</span>}
               <span
                 className={
                   isAdded
@@ -218,10 +213,15 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
   }, [diffData, t]);
 
   return (
-    <div className="absolute inset-0 z-50 bg-white flex flex-col animate-in fade-in duration-150">
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+      className="absolute inset-0 z-50 bg-white flex flex-col animate-in fade-in duration-150"
+    >
       <div className="px-3 py-2.5 border-b border-slate-200 bg-white flex justify-between items-center gap-2 z-10">
         <div className="flex items-center gap-2 min-w-0">
-          <button
+          <button type="button"
             onClick={onClose}
             className="p-1 hover:bg-slate-100 rounded-lg transition-colors text-slate-500 shrink-0"
             aria-label={t('close')}
@@ -230,14 +230,14 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
           </button>
           <div className="min-w-0">
             <h3 className="font-semibold text-slate-800 text-xs truncate">{title}</h3>
-            <p className="text-[10px] text-slate-500 font-mono truncate tabular-nums">
-              {subtitle} · <span className="text-emerald-600">+{counts.added}</span>{' '}
-              <span className="text-rose-500">-{counts.removed}</span>
+            <p className="text-xs text-slate-500 font-mono truncate tabular-nums">
+              {subtitle} · <span className="text-emerald-700">+{counts.added}</span>{' '}
+              <span className="text-rose-600">-{counts.removed}</span>
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <label className="flex items-center gap-1 text-[10px] font-medium text-slate-600 cursor-pointer select-none whitespace-nowrap">
+          <label className="flex items-center gap-1 text-xs font-medium text-slate-600 cursor-pointer select-none whitespace-nowrap">
             <input
               type="checkbox"
               checked={onlyChanges}
@@ -246,9 +246,9 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
             />
             {t('onlyChanges')}
           </label>
-          <button
+          <button type="button"
             onClick={onAction}
-            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`px-2.5 py-1 rounded-md text-[13px] font-semibold transition-colors whitespace-nowrap ${
               actionVariant === 'danger'
                 ? 'bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200'
                 : 'bg-indigo-600 text-white hover:bg-indigo-700'
@@ -258,7 +258,7 @@ const HistoryDiffModal: React.FC<DiffModalProps> = ({
           </button>
         </div>
       </div>
-      <div className="flex-1 overflow-auto bg-white font-mono text-[11px] leading-5">
+      <div className="flex-1 overflow-auto bg-white font-mono text-[13px] leading-5">
         {renderDiffLines}
       </div>
     </div>
@@ -269,10 +269,17 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   initialScript,
   onSave,
   onCancel,
-  onOpenSettings
+  onOpenSettings,
+  onDirtyChange,
+  onRenameCloudCleanup
 }) => {
-  const [code, setCode] = useState(initialScript?.code ?? DEFAULT_SCRIPT_TEMPLATE);
-  const [savedCode, setSavedCode] = useState(initialScript?.code ?? DEFAULT_SCRIPT_TEMPLATE);
+  const { t, language } = useTranslation();
+  const { setStatus } = useAIGeneration();
+  const { showConfirm, showToast } = useToast();
+
+  const initialTemplate = useMemo(() => buildDefaultScriptTemplate(language), [language]);
+  const [code, setCode] = useState(initialScript?.code ?? initialTemplate);
+  const [savedCode, setSavedCode] = useState(initialScript?.code ?? initialTemplate);
   const [prompt, setPrompt] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [genProgress, setGenProgress] = useState('');
@@ -291,6 +298,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const [viewingAIDiff, setViewingAIDiff] = useState(false);
   const [historyList, setHistoryList] = useState<ScriptVersion[]>(initialScript?.history || []);
   const [pendingReview, setPendingReview] = useState<PendingAIReview | null>(null);
+  const [aiPreview, setAiPreview] = useState('');
   const [manualMode, setManualMode] = useState<'auto' | 'new' | 'update'>('auto');
 
   const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -298,17 +306,25 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const preAICodeRef = useRef<string | null>(null);
+  const lastSavedNameRef = useRef<string>(initialScript?.name || '');
   const isMountedRef = useRef(true);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const gutterRef = useRef<HTMLDivElement | null>(null);
   const promptRef = useRef<HTMLTextAreaElement | null>(null);
+  const templateRef = useRef(initialTemplate);
+  const userEditedRef = useRef(false);
 
-  const { t } = useTranslation();
-  const { setStatus } = useAIGeneration();
-  const { showConfirm, showToast } = useToast();
+  const [debouncedCode, setDebouncedCode] = useState(code);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedCode(code), SECURITY_SCAN_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [code]);
 
   const displayMeta = useMemo(() => parseDisplayMetadata(code), [code]);
-  const securityReport = useMemo(() => generateSecurityReport(code), [code]);
+  // 输入时防抖 250ms；打开安全面板时改用当前代码即时计算（保存路径另行直接计算）
+  const securityScanSource = showSecurityPanel ? code : debouncedCode;
+  const securityReport = useMemo(() => generateSecurityReport(securityScanSource), [securityScanSource]);
   const lineCount = useMemo(() => code.split('\n').length, [code]);
   const byteSize = useMemo(() => getByteSize(code), [code]);
   const isDirty = code !== savedCode;
@@ -316,7 +332,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   const autoIsUpdateMode = useMemo(() => {
     const trimmed = code.trim();
     return (
-      (trimmed.length > 0 && trimmed !== DEFAULT_SCRIPT_TEMPLATE.trim()) || !!localScriptId
+      (trimmed.length > 0 && trimmed !== templateRef.current.trim()) || !!localScriptId
     );
   }, [code, localScriptId]);
 
@@ -359,6 +375,8 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       stopTimers();
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      // 离开编辑器时释放已结束的任务；进行中的任务保留供重新进入后重连
+      void completeAIGeneration().catch(() => {});
     };
   }, [stopTimers]);
 
@@ -386,22 +404,44 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     async (codeToSave: string) => {
       try {
         const cleanedCode = stripMarkdownCodeFences(codeToSave) || codeToSave;
-        const script = createScriptFromCode(cleanedCode, localScriptId);
+        const savedBaseline = stripMarkdownCodeFences(savedCode) || savedCode;
+        const isExisting = Boolean(localScriptId);
+        const bodyChanged = isExisting && cleanedCode !== savedBaseline;
+        // 仅正文相对上次保存发生变化时才递增 @version，未改动的重复保存不刷历史
+        const versioned = prepareVersionedCode(cleanedCode, savedBaseline, isExisting);
+        // 未改动时保留原始存储文本，避免仅因首尾空白差异追加历史版本
+        const persistedCode = isExisting && !bodyChanged && savedCode ? savedCode : versioned.code;
+        const script = createScriptFromCode(persistedCode, localScriptId);
+        if (versioned.version) {
+          script.version = versioned.version;
+        }
 
         if (!localScriptId) {
           setLocalScriptId(script.id);
         }
 
-        setScriptName(parseDisplayMetadata(cleanedCode).name || script.name);
+        setScriptName(parseDisplayMetadata(persistedCode).name || script.name);
         script.history = historyList;
 
         await saveScript(script);
         if (!isMountedRef.current) return true;
 
-        setSavedCode(cleanedCode);
-        if (cleanedCode !== codeToSave) {
-          setCode(cleanedCode);
+        // 改名后清理旧云端文件，避免下次同步把旧文件重新导入
+        const previousName = lastSavedNameRef.current;
+        const newName = script.name;
+        lastSavedNameRef.current = newName;
+        if (localScriptId && previousName && newName && previousName !== newName) {
+          try {
+            await onRenameCloudCleanup?.(previousName);
+          } catch (renameError) {
+            console.warn('[ScriptEditor] Failed to delete old cloud file after rename:', renameError);
+          }
         }
+
+        clearEditorDraft(script.id);
+        clearEditorDraft(localScriptId);
+        setSavedCode(persistedCode);
+        setCode(persistedCode);
         setSaveStatus('saved');
         if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
         saveTimerRef.current = setTimeout(() => {
@@ -410,15 +450,16 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
         await refreshHistoryFromStorage(script.id);
         return true;
-      } catch {
+      } catch (err) {
         if (isMountedRef.current) {
-          setError(t('failedToSave'));
+          const quotaExceeded = err instanceof Error && err.message === 'storageQuotaExceeded';
+          setError(quotaExceeded ? t('storageQuotaExceeded') : t('failedToSave'));
           setIsMissingKeyError(false);
         }
         return false;
       }
     },
-    [localScriptId, historyList, refreshHistoryFromStorage, t]
+    [localScriptId, historyList, refreshHistoryFromStorage, t, onRenameCloudCleanup, savedCode]
   );
 
   const attachPollLoop = useCallback(
@@ -438,11 +479,12 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             ? stripMarkdownCodeFences(status.generatedCode)
             : '';
 
+          // 生成过程中不覆盖编辑器正文，只更新只读预览
           if (cleaned.length > MIN_CODE_LENGTH_FOR_UPDATE) {
-            setCode(cleaned);
+            setAiPreview(cleaned);
           }
 
-          const progressLabel = status.progress || t('aiGenerating');
+          const progressLabel = formatAIProgress(t, status);
           setGenProgress(progressLabel);
           setStatus((prev) => ({
             ...prev,
@@ -459,12 +501,12 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                 status.error === 'MISSING_API_KEY' ||
                 status.error.toLowerCase().includes('api key');
               setIsMissingKeyError(missingKey);
-              if (status.error === '用户取消') {
+              if (status.error === 'USER_CANCELLED') {
                 // Keep snapshot option or restore immediately
                 setCode(snapshotCode);
                 setError(null);
               } else {
-                setError(missingKey ? t('apiKeyMissing') : status.error);
+                setError(missingKey ? t('apiKeyMissing') : (formatAIError(t, status) || status.error));
               }
               preAICodeRef.current = null;
               setStatus({
@@ -474,7 +516,6 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                 progress: ''
               });
             } else if (cleaned) {
-              setCode(cleaned);
               const diffStats = computeDiffCounts(snapshotCode, cleaned);
               setPendingReview({
                 oldCode: snapshotCode,
@@ -482,6 +523,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                 added: diffStats.added,
                 removed: diffStats.removed
               });
+              setAiPreview('');
               setGenProgress('');
               setStatus({
                 isGenerating: false,
@@ -509,41 +551,63 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
   // Sync initialScript and reconnect to any in-flight/just-finished AI generation
   useEffect(() => {
-    const initialCode = initialScript?.code ?? DEFAULT_SCRIPT_TEMPLATE;
-    setCode(initialCode);
+    const baseTemplate = buildDefaultScriptTemplate(language);
+    templateRef.current = baseTemplate;
+    const initialCode = initialScript?.code ?? baseTemplate;
+    // 切视图/去设置会卸载编辑器，这里恢复 sessionStorage 草稿避免丢失未保存代码
+    const draft = loadEditorDraft(initialScript?.id ?? null);
+    const restoredCode = draft && draft.code && draft.code !== initialCode ? draft.code : initialCode;
+    userEditedRef.current = false;
+    setCode(restoredCode);
     setSavedCode(initialCode);
     setLocalScriptId(initialScript?.id);
     setScriptName(initialScript?.name || '');
+    lastSavedNameRef.current = initialScript?.name || '';
     setHistoryList(initialScript?.history || []);
     setPendingReview(null);
+    setAiPreview('');
     preAICodeRef.current = null;
 
     getActiveTabInfo().then((tab) => {
-      if (isMountedRef.current && tab?.url) setContextUrl(tab.url);
+      if (!isMountedRef.current || !tab?.url) return;
+      setContextUrl(tab.url);
+      if (initialScript || restoredCode !== initialCode) return;
+      let host = '';
+      try {
+        host = new URL(tab.url).hostname;
+      } catch {
+        host = '';
+      }
+      if (!host) return;
+      const siteTemplate = buildDefaultScriptTemplate(language, host);
+      if (userEditedRef.current) return;
+      templateRef.current = siteTemplate;
+      setCode(siteTemplate);
+      setSavedCode(siteTemplate);
     });
 
     getAIGenerationStatus()
       .then((bgStatus) => {
         if (!isMountedRef.current) return;
         const belongsHere =
-          !bgStatus.scriptId || bgStatus.scriptId === initialScript?.id;
+          !bgStatus.scriptId || bgStatus.scriptId === (initialScript?.id ?? localScriptId);
         if (bgStatus.isGenerating && belongsHere) {
-          const snapshot = preAICodeRef.current ?? initialCode;
+          const snapshot = preAICodeRef.current ?? restoredCode;
           preAICodeRef.current = snapshot;
           setIsGenerating(true);
-          setGenProgress(bgStatus.progress || t('aiGenerating'));
+          setGenProgress(formatAIProgress(t, bgStatus));
           if (bgStatus.generatedCode) {
             const cleaned = stripMarkdownCodeFences(bgStatus.generatedCode);
-            if (cleaned.length > MIN_CODE_LENGTH_FOR_UPDATE) setCode(cleaned);
+            if (cleaned.length > MIN_CODE_LENGTH_FOR_UPDATE) setAiPreview(cleaned);
           }
           attachPollLoop(snapshot);
         } else if (!bgStatus.isGenerating && bgStatus.generatedCode && belongsHere) {
           const cleaned = stripMarkdownCodeFences(bgStatus.generatedCode);
-          if (cleaned && cleaned !== initialCode) {
-            const diffStats = computeDiffCounts(initialCode, cleaned);
-            setCode(cleaned);
+          const restoredBaseline = stripMarkdownCodeFences(restoredCode) || restoredCode;
+          if (cleaned && cleaned !== restoredBaseline) {
+            const diffStats = computeDiffCounts(restoredCode, cleaned);
             setPendingReview({
-              oldCode: initialCode,
+              oldCode: restoredCode,
               newCode: cleaned,
               added: diffStats.added,
               removed: diffStats.removed
@@ -557,6 +621,22 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialScript]);
 
+  // 记录脏状态，供草稿持久化与 App 的离开确认使用
+  useEffect(() => {
+    if (!isDirty || isGenerating) return;
+    saveEditorDraft(localScriptId, code);
+  }, [code, isDirty, isGenerating, localScriptId]);
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [onDirtyChange]);
+
   const handleAIGenerate = useCallback(async () => {
     const trimmedPrompt = prompt.trim();
     if (!trimmedPrompt || isGenerating) return;
@@ -564,6 +644,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     const snapshotCode = pendingReview ? pendingReview.oldCode : code;
     preAICodeRef.current = snapshotCode;
     setPendingReview(null);
+    setAiPreview('');
     setIsGenerating(true);
     setError(null);
     setIsMissingKeyError(false);
@@ -635,6 +716,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       setCode(preAICodeRef.current);
       preAICodeRef.current = null;
     }
+    setAiPreview('');
     setIsGenerating(false);
     setGenProgress('');
     setStatus({
@@ -645,84 +727,83 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     });
   }, [stopTimers, setStatus]);
 
-  const handleAcceptAIReview = useCallback(async () => {
-    const codeToSave = code;
-    const report = generateSecurityReport(codeToSave);
+  /** 工具栏保存 / Ctrl+S / AI「应用并保存」共用的保存语义 */
+  const commitSave = useCallback(
+    async (codeToSave: string) => {
+      const report = generateSecurityReport(codeToSave);
 
-    const finalizeSave = async () => {
-      const ok = await performInternalSave(codeToSave);
-      if (ok) {
+      const doSave = async () => {
+        const success = await performInternalSave(codeToSave);
+        if (!success) return;
         await completeAIGeneration().catch(() => {});
         preAICodeRef.current = null;
         setPendingReview(null);
         setViewingAIDiff(false);
-        showToast(t('saved'), 'success');
-      }
-    };
+        setAiPreview('');
+        showToast(t('savedRefreshHint'), 'success');
+        onSave();
+      };
 
-    if (report.riskLevel === 'high' && !localScriptId) {
-      showConfirm(
-        `${t('securityWarning')}：${report.warning || t('securityDangerousScript')}`,
-        finalizeSave,
-        () => showToast(t('saveCancelled'), 'info')
-      );
-    } else {
-      await finalizeSave();
-    }
-  }, [code, localScriptId, performInternalSave, showConfirm, showToast, t]);
+      if (report.riskLevel === 'high' && !localScriptId) {
+        const warningText = report.warning
+          ? t(report.warning.key, {
+              descriptions: report.warning.descriptions
+                .map((key) => t(key as Parameters<typeof t>[0]))
+                .join(', ')
+            })
+          : t('securityDangerousScript');
+        showConfirm(
+          warningText,
+          doSave,
+          () => showToast(t('saveCancelled'), 'info')
+        );
+      } else {
+        await doSave();
+      }
+    },
+    [performInternalSave, localScriptId, showConfirm, showToast, onSave, t]
+  );
+
+  const handleAcceptAIReview = useCallback(async () => {
+    await commitSave(pendingReview?.newCode ?? code);
+  }, [pendingReview, code, commitSave]);
 
   const handleRevertAIReview = useCallback(async () => {
-    if (pendingReview) {
-      setCode(pendingReview.oldCode);
-    }
     preAICodeRef.current = null;
     setPendingReview(null);
     setViewingAIDiff(false);
+    setAiPreview('');
     await completeAIGeneration().catch(() => {});
-  }, [pendingReview]);
+  }, []);
 
   const handleManualSave = useCallback(async () => {
-    const report = generateSecurityReport(code);
-
-    const doSave = async () => {
-      const success = await performInternalSave(code);
-      if (success) {
-        if (pendingReview) {
-          await completeAIGeneration().catch(() => {});
-          setPendingReview(null);
-          preAICodeRef.current = null;
-        }
-        showToast(t('saved'), 'success');
-        onSave();
-      }
-    };
-
-    if (report.riskLevel === 'high' && !localScriptId) {
-      showConfirm(
-        `${t('securityWarning')}：${report.warning || t('securityDangerousScript')}`,
-        doSave,
-        () => {
-          showToast(t('saveCancelled'), 'info');
-        }
-      );
-    } else {
-      await doSave();
-    }
-  }, [code, performInternalSave, onSave, localScriptId, pendingReview, showConfirm, showToast, t]);
+    await commitSave(code);
+  }, [code, commitSave]);
 
   const handleBack = useCallback(() => {
+    const clearDrafts = () => {
+      clearEditorDraft(localScriptId);
+      clearEditorDraft(initialScript?.id);
+    };
     if (isDirty) {
-      showConfirm(t('unsavedChangesConfirm'), () => {
-        onCancel();
-      });
+      showConfirm(
+        t('unsavedChangesConfirm'),
+        () => {
+          clearDrafts();
+          onCancel();
+        },
+        () => {},
+        { confirmLabel: t('discardChanges'), variant: 'warning' }
+      );
     } else {
+      clearDrafts();
       onCancel();
     }
-  }, [isDirty, showConfirm, t, onCancel]);
+  }, [isDirty, showConfirm, t, onCancel, localScriptId, initialScript?.id]);
 
   const handleInsertHeader = useCallback(() => {
     if (hasValidMetadata(code)) return;
-    const header = buildMetadataHeader(rawDomain, t('untitledScript'));
+    const header = buildMetadataHeader(rawDomain, t('untitledScript'), t('customScriptDescription'));
     setCode(`${header}${code}`);
     textareaRef.current?.focus();
   }, [code, rawDomain, t]);
@@ -884,14 +965,15 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
     securityReport.riskLevel === 'high'
       ? 'text-rose-600 hover:bg-rose-50'
       : securityReport.riskLevel === 'medium'
-        ? 'text-amber-600 hover:bg-amber-50'
-        : 'text-emerald-600 hover:bg-emerald-50';
+        ? 'text-amber-700 hover:bg-amber-50'
+        : 'text-emerald-700 hover:bg-emerald-50';
 
   const headerTitle = displayMeta.name || scriptName || (localScriptId ? t('editorEdit') : t('editorNew'));
 
   const lineNumbers = useMemo(() => {
-    const nums = new Array<number>(lineCount);
-    for (let i = 0; i < lineCount; i++) nums[i] = i + 1;
+    const renderedCount = Math.min(lineCount, MAX_RENDERED_LINE_NUMBERS);
+    const nums = new Array<number>(renderedCount);
+    for (let i = 0; i < renderedCount; i++) nums[i] = i + 1;
     return nums;
   }, [lineCount]);
 
@@ -900,7 +982,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       {viewingVersion && (
         <HistoryDiffModal
           title={t('compareChanges')}
-          subtitle={`v${viewingVersion.version} • ${formatTimestamp(viewingVersion.timestamp)}`}
+          subtitle={`v${viewingVersion.version} • ${formatTimestamp(viewingVersion.timestamp, language)}`}
           oldCode={viewingVersion.code}
           newCode={code}
           actionLabel={t('restoreThis')}
@@ -924,9 +1006,9 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       {/* Top Toolbar */}
       <div className="px-3 py-2 flex justify-between items-center gap-2 border-b border-slate-200 bg-white z-10 flex-shrink-0">
         <div className="flex items-center gap-2 min-w-0">
-          <button
+          <button type="button"
             onClick={handleBack}
-            className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+            className="p-1 rounded-lg text-slate-500 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
             aria-label={t('cancel')}
           >
             <ArrowLeft size={18} />
@@ -935,24 +1017,25 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="text-xs font-semibold text-slate-800 truncate">{headerTitle}</span>
               {isDirty && (
-                <span className="text-[10px] text-amber-600 font-medium shrink-0">
+                <span className="text-xs text-amber-700 font-medium shrink-0">
                   · {t('unsaved')}
                 </span>
               )}
             </div>
-            <span className="text-[10px] text-slate-400 flex items-center gap-1 truncate">
-              <Link2 size={10} className="shrink-0" />
+            <span className="text-xs text-slate-500 flex items-center gap-1 truncate">
+              <Link2 size={16} className="shrink-0" />
               <span className="truncate">{contextDomain}</span>
               {displayMeta.version && (
-                <span className="font-mono text-slate-400 shrink-0">v{displayMeta.version}</span>
+                <span className="font-mono text-slate-500 shrink-0">v{displayMeta.version}</span>
               )}
             </span>
           </div>
         </div>
 
         <div className="flex items-center gap-0.5 shrink-0">
-          <button
+          <button type="button"
             onClick={() => setShowSecurityPanel((v) => !v)}
+            aria-expanded={showSecurityPanel}
             className={`p-1.5 rounded-lg transition-colors ${
               showSecurityPanel ? 'bg-slate-100 ' : ''
             }${securityColorClass}`}
@@ -960,77 +1043,105 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             aria-label={t('securityCheck')}
           >
             {securityReport.riskLevel === 'high' ? (
-              <AlertTriangle size={15} />
+              <AlertTriangle size={16} />
             ) : (
-              <Shield size={15} />
+              <Shield size={16} />
             )}
           </button>
-          <button
+          <button type="button"
             onClick={handleCopyCode}
-            className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+            className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
             title={copied ? t('copied') : t('copyCode')}
             aria-label={t('copyCode')}
           >
-            {copied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
+            {copied ? <Check size={16} className="text-emerald-700" /> : <Copy size={16} />}
           </button>
-          <button
+          <button type="button"
             onClick={() => setWordWrap((v) => !v)}
             className={`p-1.5 rounded-lg transition-colors ${
               wordWrap
                 ? 'text-indigo-600 bg-indigo-50'
-                : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+                : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
             }`}
             title={t('toggleWrap')}
             aria-label={t('toggleWrap')}
           >
-            <WrapText size={15} />
+            <WrapText size={16} />
           </button>
           {(initialScript || localScriptId) && (
             <>
-              <button
+              <button type="button"
                 onClick={() => {
                   const tempScript = createScriptFromCode(code, localScriptId);
                   exportScriptFile(tempScript);
                 }}
-                className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
+                className="p-1.5 text-slate-500 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition-colors"
                 title={t('exportScript')}
                 aria-label={t('exportScript')}
               >
-                <Download size={15} />
+                <Download size={16} />
               </button>
-              <button
+              <button type="button"
                 onClick={() => setShowHistory((v) => !v)}
+                aria-expanded={showHistory}
                 className={`p-1.5 rounded-lg transition-colors ${
                   showHistory
                     ? 'text-indigo-600 bg-indigo-50'
-                    : 'text-slate-400 hover:text-indigo-600 hover:bg-indigo-50'
+                    : 'text-slate-500 hover:text-indigo-600 hover:bg-indigo-50'
                 }`}
                 title={t('history')}
                 aria-label={t('history')}
               >
-                <History size={15} />
+                <History size={16} />
               </button>
             </>
           )}
-          <button
+          <button type="button"
             onClick={handleManualSave}
-            className="ml-1 bg-indigo-600 text-white px-2.5 py-1.5 rounded-lg text-[11px] font-semibold hover:bg-indigo-700 transition-colors flex items-center gap-1 whitespace-nowrap"
+            className="ml-1 bg-indigo-600 text-white px-2.5 py-1.5 rounded-lg text-[13px] font-semibold hover:bg-indigo-700 transition-colors flex items-center gap-1 whitespace-nowrap"
           >
-            {saveStatus === 'saved' ? <Check size={13} /> : <Save size={13} />}
+            {saveStatus === 'saved' ? <Check size={16} /> : <Save size={16} />}
             {saveStatus === 'saved' ? t('saved') : t('save')}
           </button>
         </div>
       </div>
 
+      {/* Save error hint (kept next to the save action instead of the AI dock) */}
+      {error && (
+        <div className="px-3 py-1.5 bg-rose-50 border-b border-rose-100 text-xs text-rose-700 flex items-center gap-1.5 flex-shrink-0">
+          <AlertCircle size={16} className="shrink-0" />
+          <span className="truncate flex-1">{error}</span>
+          {isMissingKeyError && onOpenSettings && (
+            <button type="button"
+              onClick={onOpenSettings}
+              className="text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-0.5 shrink-0"
+            >
+              <Settings size={16} />
+              {t('goToSettings')}
+            </button>
+          )}
+          <button type="button"
+            onClick={() => {
+              setError(null);
+              setIsMissingKeyError(false);
+            }}
+            className="text-rose-600 hover:text-rose-700 font-bold shrink-0"
+            aria-label={t('close')}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {/* Inline Metadata / Status Bar */}
-      <div className="px-3 py-1 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 text-[10px] text-slate-500 flex-shrink-0">
+      <div className="px-3 py-1 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-2 text-xs text-slate-500 flex-shrink-0">
         <div className="flex items-center gap-2 min-w-0 truncate">
           {!displayMeta.hasHeader ? (
-            <button
+            <button type="button"
               onClick={handleInsertHeader}
               className="text-amber-700 hover:text-amber-800 flex items-center gap-1 font-medium"
             >
-              <FilePlus2 size={11} />
+              <FilePlus2 size={16} />
               <span>{t('missingHeaderHint')}</span>
               <span className="underline ml-0.5">{t('insertHeader')}</span>
             </button>
@@ -1040,7 +1151,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-2.5 font-mono tabular-nums text-slate-400 shrink-0">
+        <div className="flex items-center gap-2.5 font-mono tabular-nums text-slate-500 shrink-0">
           <span>
             {lineCount} {t('lines')}
           </span>
@@ -1050,7 +1161,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
 
       {/* Inline Security Report Drawer */}
       {showSecurityPanel && (
-        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 text-[11px] flex-shrink-0 max-h-36 overflow-y-auto">
+        <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 text-[13px] flex-shrink-0 max-h-36 overflow-y-auto">
           <div className="flex items-center justify-between mb-1.5">
             <span
               className={`font-semibold flex items-center gap-1 ${
@@ -1061,7 +1172,7 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                     : 'text-emerald-700'
               }`}
             >
-              <Shield size={12} />
+              <Shield size={16} />
               {t('securityCheck')} ·{' '}
               {securityReport.riskLevel === 'high'
                 ? t('riskHigh')
@@ -1069,36 +1180,36 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                   ? t('riskMedium')
                   : t('riskLow')}
             </span>
-            <button
+            <button type="button"
               onClick={() => setShowSecurityPanel(false)}
-              className="text-slate-400 hover:text-slate-600"
+              className="text-slate-500 hover:text-slate-600"
               aria-label={t('close')}
             >
-              <X size={13} />
+              <X size={16} />
             </button>
           </div>
           {securityReport.permissions.length === 0 ? (
-            <p className="text-slate-500 text-[10px]">{t('noSecurityIssues')}</p>
+            <p className="text-slate-500 text-xs">{t('noSecurityIssues')}</p>
           ) : (
             <ul className="space-y-1">
               {securityReport.permissions.map((perm, idx) => (
-                <li key={idx} className="flex items-start gap-1.5 text-[10px] text-slate-700">
+                <li key={idx} className="flex items-start gap-1.5 text-xs text-slate-700">
                   <span
                     className={`mt-1 w-1.5 h-1.5 rounded-full shrink-0 ${
                       perm.level === 'danger'
-                        ? 'bg-rose-500'
+                        ? 'bg-rose-600'
                         : perm.level === 'warning'
                           ? 'bg-amber-500'
                           : 'bg-slate-400'
                     }`}
                   />
-                  <span>{perm.description}</span>
+                  <span>{t(perm.descriptionKey as Parameters<typeof t>[0])}</span>
                 </li>
               ))}
             </ul>
           )}
           {securityReport.externalDomains.length > 0 && (
-            <div className="mt-1.5 pt-1.5 border-t border-slate-200/70 text-[10px] text-slate-500">
+            <div className="mt-1.5 pt-1.5 border-t border-slate-200/70 text-xs text-slate-500">
               <span className="font-medium text-slate-600">{t('externalDomains')}: </span>
               <span className="font-mono break-all">
                 {securityReport.externalDomains.join(', ')}
@@ -1108,31 +1219,49 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
         </div>
       )}
 
+      {/* Read-only AI preview (never overwrites the editor while generating) */}
+      {isGenerating && aiPreview && (
+        <div className="border-b border-indigo-100 bg-indigo-50/40 flex-shrink-0">
+          <div className="px-3 py-1 text-xs font-medium text-indigo-700 flex items-center gap-1.5">
+            <Loader2 size={16} className="animate-spin shrink-0" />
+            <span>{t('aiPreviewReadonly')}</span>
+          </div>
+          <pre className="max-h-32 overflow-auto px-3 pb-2 font-mono text-xs leading-4 text-slate-600 whitespace-pre">
+            {aiPreview.slice(-4000)}
+          </pre>
+        </div>
+      )}
+
       {/* Code Editor Surface (Synchronized Gutter + Textarea) */}
       <div className="flex-1 min-h-0 flex bg-white overflow-hidden">
         {!wordWrap && (
           <div
             ref={gutterRef}
+            data-testid="line-number-gutter"
             aria-hidden="true"
-            className="w-10 py-3 pr-2 text-right font-mono text-[11px] leading-5 text-slate-300 bg-slate-50/70 border-r border-slate-100 select-none overflow-hidden tabular-nums shrink-0"
+            className="w-10 py-3 pr-2 text-right font-mono text-[13px] leading-5 text-slate-500 bg-slate-50/70 border-r border-slate-100 select-none overflow-hidden tabular-nums shrink-0"
           >
             {lineNumbers.map((num) => (
               <div key={num}>{num}</div>
             ))}
+            {lineCount > MAX_RENDERED_LINE_NUMBERS && <div>…</div>}
           </div>
         )}
         <textarea
           ref={textareaRef}
-          className={`flex-1 w-full h-full py-3 px-3 font-mono text-[11px] leading-5 resize-none outline-none text-slate-800 bg-white ${
+          className={`flex-1 w-full h-full py-3 px-3 font-mono text-[13px] leading-5 resize-none outline-none text-slate-800 bg-white ${
             wordWrap ? 'whitespace-pre-wrap break-words overflow-y-auto' : 'whitespace-pre overflow-auto'
           }`}
           value={code}
-          onChange={(e) => setCode(e.target.value)}
+          onChange={(e) => {
+            userEditedRef.current = true;
+            setCode(e.target.value);
+          }}
           onKeyDown={handleCodeKeyDown}
           onScroll={handleCodeScroll}
           spellCheck={false}
           maxLength={MAX_SCRIPT_SIZE}
-          aria-label="Script code editor"
+          aria-label={t('scriptCodeEditor')}
         />
       </div>
 
@@ -1140,35 +1269,35 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       {pendingReview && !isGenerating && (
         <div className="px-3 py-2 bg-indigo-50/80 border-t border-indigo-100 flex items-center justify-between gap-2 flex-shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
-            <Sparkles size={13} className="text-indigo-600 shrink-0" />
-            <span className="text-[11px] font-medium text-indigo-900 truncate">
+            <Sparkles size={16} className="text-indigo-600 shrink-0" />
+            <span className="text-[13px] font-medium text-indigo-900 truncate">
               {t('aiReviewReady')}
             </span>
-            <span className="font-mono text-[10px] tabular-nums shrink-0">
+            <span className="font-mono text-xs tabular-nums shrink-0">
               <span className="text-emerald-700">+{pendingReview.added}</span>{' '}
               <span className="text-rose-600">-{pendingReview.removed}</span>
             </span>
           </div>
           <div className="flex items-center gap-1 shrink-0">
-            <button
+            <button type="button"
               onClick={() => setViewingAIDiff(true)}
-              className="px-2 py-1 rounded text-[10px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 flex items-center gap-1"
+              className="px-2 py-1 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 flex items-center gap-1"
             >
-              <Split size={11} />
+              <Split size={16} />
               {t('aiDiff')}
             </button>
-            <button
+            <button type="button"
               onClick={handleRevertAIReview}
-              className="px-2 py-1 rounded text-[10px] font-medium text-slate-700 bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 flex items-center gap-1"
+              className="px-2 py-1 rounded text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 flex items-center gap-1"
             >
-              <Undo2 size={11} />
+              <Undo2 size={16} />
               {t('aiRevert')}
             </button>
-            <button
+            <button type="button"
               onClick={handleAcceptAIReview}
-              className="px-2 py-1 rounded text-[10px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 flex items-center gap-1"
+              className="px-2 py-1 rounded text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 flex items-center gap-1"
             >
-              <Check size={11} />
+              <Check size={16} />
               {t('aiAcceptSave')}
             </button>
           </div>
@@ -1179,28 +1308,36 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
       <div className="border-t border-slate-200 bg-slate-50/80 px-3 py-2 flex flex-col gap-1.5 flex-shrink-0">
         {/* Top Row: Mode Switch & Quick Presets */}
         <div className="flex items-center justify-between gap-2">
-          <button
-            onClick={() =>
-              setManualMode(effectiveUpdateMode ? 'new' : 'update')
-            }
-            disabled={isGenerating}
-            className="text-[10px] font-medium text-slate-500 hover:text-indigo-600 transition-colors flex items-center gap-1 shrink-0"
-            title={effectiveUpdateMode ? t('modeUpdate') : t('modeNew')}
-          >
-            <Sparkles size={11} className="text-indigo-500" />
-            <span>{effectiveUpdateMode ? t('modeUpdate') : t('modeNew')}</span>
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            {(['new', 'update'] as const).map((mode) => {
+              const active = mode === 'update' ? effectiveUpdateMode : !effectiveUpdateMode;
+              return (
+                <button type="button"
+                  key={mode}
+                  onClick={() => setManualMode(mode)}
+                  disabled={isGenerating}
+                  className={`px-2 py-0.5 rounded text-xs font-medium border transition-colors ${
+                    active
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-indigo-300 hover:text-indigo-600'
+                  }`}
+                >
+                  {mode === 'new' ? t('modeNew') : t('modeUpdate')}
+                </button>
+              );
+            })}
+          </div>
 
           {!prompt && !isGenerating && !pendingReview && (
             <div className="flex items-center gap-1 overflow-x-auto no-scrollbar">
               {quickPresets.map((preset) => (
-                <button
+                <button type="button"
                   key={preset.label}
                   onClick={() => {
                     setPrompt(preset.text);
                     promptRef.current?.focus();
                   }}
-                  className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[10px] text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-colors whitespace-nowrap shrink-0"
+                  className="px-2 py-0.5 rounded bg-white border border-slate-200 text-xs text-slate-600 hover:border-indigo-300 hover:text-indigo-600 transition-colors whitespace-nowrap shrink-0"
                 >
                   {preset.label}
                 </button>
@@ -1209,9 +1346,9 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
           )}
 
           {isGenerating && (
-            <div className="flex items-center gap-1.5 text-[10px] text-indigo-700 font-medium tabular-nums truncate">
-              <Loader2 size={11} className="animate-spin shrink-0" />
-              <span className="truncate">{genProgress || t('aiGenerating')}</span>
+            <div className="flex items-center gap-1.5 text-xs text-indigo-700 font-medium tabular-nums truncate">
+              <Loader2 size={16} className="animate-spin shrink-0" />
+              <span className="truncate" aria-live="polite">{genProgress || t('aiGenerating')}</span>
               <span className="text-indigo-400 shrink-0">{elapsedSec}s</span>
             </div>
           )}
@@ -1237,87 +1374,65 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
             disabled={isGenerating}
             maxLength={MAX_PROMPT_LENGTH}
             className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1.5 text-xs leading-4 resize-none focus:ring-2 focus:ring-indigo-100 focus:border-indigo-400 outline-none transition-all max-h-[72px]"
-            aria-label="AI prompt input"
+            aria-label={t('aiPromptInput')}
           />
           {isGenerating ? (
-            <button
+            <button type="button"
               onClick={handleCancelGenerate}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white bg-rose-500 hover:bg-rose-600 transition-colors flex items-center gap-1 shrink-0 h-[30px]"
-              aria-label="Cancel AI generation"
+              className="px-2.5 py-1.5 rounded-lg text-[13px] font-semibold text-white bg-rose-600 hover:bg-rose-700 transition-colors flex items-center gap-1 shrink-0 h-[30px]"
+              aria-label={t('cancelAIGeneration')}
               title={t('aiStop')}
             >
-              <Square size={11} fill="currentColor" />
+              <Square size={16} fill="currentColor" />
               <span>{t('aiStop')}</span>
             </button>
           ) : (
-            <button
+            <button type="button"
               onClick={handleAIGenerate}
               disabled={!prompt.trim()}
-              className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 transition-colors flex items-center gap-1 shrink-0 h-[30px]"
-              aria-label="Generate with AI"
+              className="px-2.5 py-1.5 rounded-lg text-[13px] font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 transition-colors flex items-center gap-1 shrink-0 h-[30px]"
+              aria-label={t('generateWithAI')}
             >
-              <Sparkles size={12} />
+              <Sparkles size={16} />
               <span>{t('aiGenerate')}</span>
             </button>
           )}
         </div>
 
-        {/* Error Row */}
-        {error ? (
-          <div className="text-[10px] text-rose-600 px-0.5 flex items-center gap-1.5">
-            <AlertCircle size={11} className="shrink-0" />
-            <span className="truncate flex-1">{error}</span>
-            {isMissingKeyError && onOpenSettings && (
-              <button
-                onClick={onOpenSettings}
-                className="text-indigo-600 hover:text-indigo-800 font-semibold flex items-center gap-0.5 shrink-0"
-              >
-                <Settings size={10} />
-                {t('goToSettings')}
-              </button>
-            )}
-            <button
-              onClick={() => {
-                setError(null);
-                setIsMissingKeyError(false);
-              }}
-              className="text-rose-500 hover:text-rose-700 font-bold shrink-0"
-              aria-label={t('close')}
-            >
-              ×
-            </button>
-          </div>
-        ) : (
-          <div className="text-[10px] text-slate-400 px-0.5 truncate">
-            {t('aiShortcutHint')}
-          </div>
-        )}
+        {/* Hint Row */}
+        <div className="text-xs text-slate-500 px-0.5 truncate">
+          {t('aiShortcutHint')}
+        </div>
       </div>
 
       {/* History Slide-Over Drawer */}
       {showHistory && (
-        <div className="absolute top-0 right-0 bottom-0 w-64 bg-white border-l border-slate-200 shadow-2xl z-20 animate-in slide-in-from-right duration-150 flex flex-col">
+        <div
+          role="dialog"
+          aria-label={t('history')}
+          className="absolute top-0 right-0 bottom-0 w-64 bg-white border-l border-slate-200 shadow-2xl z-20 animate-in slide-in-from-right duration-150 flex flex-col"
+        >
           <div className="p-3 border-b border-slate-100 flex justify-between items-center bg-slate-50/70">
             <h3 className="font-semibold text-xs text-slate-700 flex items-center gap-1.5">
-              <Clock size={14} className="text-indigo-500" /> {t('history')}
+              <Clock size={16} className="text-indigo-600" /> {t('history')}
             </h3>
             <div className="flex items-center gap-1.5">
               {historyList.length > 0 && (
-                <button
+                <button type="button"
                   onClick={handleClearAllHistory}
-                  className="text-[10px] text-rose-500 hover:text-rose-700 font-medium"
+                  className="text-xs text-rose-600 hover:text-rose-700 font-medium"
                 >
                   {t('clearHistory')}
                 </button>
               )}
-              <button onClick={() => setShowHistory(false)} aria-label={t('close')}>
-                <X size={16} className="text-slate-400 hover:text-slate-600" />
+              <button type="button" onClick={() => setShowHistory(false)} aria-label={t('close')}>
+                <X size={16} className="text-slate-500 hover:text-slate-600" />
               </button>
             </div>
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-2">
             {!historyList.length ? (
-              <div className="text-center py-10 text-slate-300 text-xs">{t('noHistory')}</div>
+              <div className="text-center py-10 text-slate-500 text-xs">{t('noHistory')}</div>
             ) : (
               historyList.map((ver, idx) => (
                 <div
@@ -1326,23 +1441,23 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
                   className="group p-2.5 rounded-lg border border-slate-100 hover:border-indigo-300 hover:bg-indigo-50/60 cursor-pointer transition-colors relative"
                 >
                   <div className="flex justify-between items-start gap-2">
-                    <span className="text-[11px] font-medium text-slate-700 tabular-nums">
-                      {formatTimestamp(ver.timestamp)}
+                    <span className="text-[13px] font-medium text-slate-700 tabular-nums">
+                      {formatTimestamp(ver.timestamp, language)}
                     </span>
-                    <span className="text-[10px] font-mono text-slate-400">
+                    <span className="text-xs font-mono text-slate-500">
                       v{ver.version}
                     </span>
                   </div>
                   <div className="mt-1.5 flex justify-between items-center">
-                    <span className="text-[10px] text-indigo-500 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                      <Split size={11} /> {t('compareChanges')}
+                    <span className="text-xs text-indigo-600 flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <Split size={16} /> {t('compareChanges')}
                     </span>
-                    <button
+                    <button type="button"
                       onClick={(e) => handleDeleteVersion(e, ver.timestamp)}
-                      className="p-1 rounded text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition-colors"
+                      className="p-1 rounded text-slate-500 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                       aria-label={t('deleteVersion')}
                     >
-                      <Trash2 size={12} />
+                      <Trash2 size={16} />
                     </button>
                   </div>
                 </div>

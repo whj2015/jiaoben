@@ -1,19 +1,32 @@
-import { UserScript, Language, AIProvider, ScriptVersion, CustomAIConfig } from '../types';
+import { UserScript, ScriptVersion } from '../types';
 import { validateFilename, validateScriptCode as validateCode } from '../utils/helpers';
-import { encryptText, decryptText } from '../utils/encryption';
-import { parseScriptMetadata } from '../utils/metadata';
+import { parseScriptMetadata, normalizeRunAt } from '../domain/metadata';
 import { 
   chromeStorageGet, 
-  chromeStorageSet, 
-  chromeStorageSyncGet
+  chromeStorageSet
 } from '../utils/chromeApi';
 import { DEFAULT_SCRIPT_TEMPLATE as CONFIG_DEFAULT_TEMPLATE, APP_CONFIG } from '../config/appConfig';
+import { getAutoSyncToGitHub } from './settingsService';
 
 const MAX_SCRIPT_SIZE = APP_CONFIG.SCRIPT.MAX_SIZE;
 const MAX_SCRIPT_NAME_LENGTH = APP_CONFIG.SCRIPT.MAX_NAME_LENGTH;
 const MAX_SCRIPT_COUNT = APP_CONFIG.SCRIPT.MAX_COUNT;
+const MAX_HISTORY_VERSIONS = APP_CONFIG.SCRIPT.MAX_HISTORY_VERSIONS;
+const HISTORY_BYTE_BUDGET = APP_CONFIG.SCRIPT.HISTORY_BYTE_BUDGET;
+const MAX_STORAGE_BYTES = APP_CONFIG.SCRIPT.MAX_STORAGE_BYTES;
 
 export const DEFAULT_SCRIPT_TEMPLATE = CONFIG_DEFAULT_TEMPLATE;
+
+/**
+ * 自动同步由调用方（popup）注入，避免 service 反向依赖 GitHub 层。
+ * 不传参数表示全量同步，传脚本表示单条同步。
+ */
+type AutoSyncHandler = (script?: UserScript) => Promise<void>;
+let autoSyncHandler: AutoSyncHandler | null = null;
+
+export function registerAutoSyncHandler(handler: AutoSyncHandler | null): void {
+  autoSyncHandler = handler;
+}
 
 function validateScriptName(name: string): boolean {
   return validateFilename(name, MAX_SCRIPT_NAME_LENGTH);
@@ -23,9 +36,39 @@ function validateScriptCode(code: string): boolean {
   return validateCode(code, MAX_SCRIPT_SIZE).valid;
 }
 
-function sanitizeScriptCode(code: string): string {
-  return code.replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, '');
-}
+const byteLength = (value: string): number => {
+  if (typeof TextEncoder !== 'undefined') {
+    return new TextEncoder().encode(value).length;
+  }
+  return value.length;
+};
+
+/** 估算 user_scripts 写入 chrome.storage 后的字节数（保持存储结构不变）。 */
+export const estimateUserScriptsBytes = (scripts: UserScript[]): number =>
+  byteLength(JSON.stringify({ user_scripts: scripts }));
+
+/** 历史记录按条数与总字节预算裁剪（新版本优先保留）。 */
+export const trimHistoryToBudget = (
+  history: ScriptVersion[],
+  maxCount: number = MAX_HISTORY_VERSIONS,
+  maxBytes: number = HISTORY_BYTE_BUDGET
+): ScriptVersion[] => {
+  const kept: ScriptVersion[] = [];
+  let totalBytes = 0;
+  for (const entry of history.slice(0, maxCount)) {
+    const size = byteLength(JSON.stringify(entry));
+    if (totalBytes + size > maxBytes) break;
+    kept.push(entry);
+    totalBytes += size;
+  }
+  return kept;
+};
+
+const getStorageQuotaBytes = (): number => {
+  const runtime = (globalThis as { chrome?: { storage?: { local?: { QUOTA_BYTES?: number } } } }).chrome;
+  const quota = runtime?.storage?.local?.QUOTA_BYTES;
+  return typeof quota === 'number' && quota > 0 ? quota : MAX_STORAGE_BYTES;
+};
 
 export const parseMetadata = parseScriptMetadata;
 
@@ -48,9 +91,6 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
     throw new Error('Invalid script code or size exceeds limit');
   }
 
-  const sanitizedCode = sanitizeScriptCode(script.code);
-  script.code = sanitizedCode;
-
   const scripts = await getScripts();
   
   if (scripts.length >= MAX_SCRIPT_COUNT && !scripts.find(s => s.id === script.id)) {
@@ -72,15 +112,19 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
       };
       
       const existingHistory = oldScript.history || [];
-      script.history = [historyEntry, ...existingHistory].slice(0, 30);
+      script.history = trimHistoryToBudget([historyEntry, ...existingHistory]);
     } else {
-      script.history = oldScript.history || [];
+      script.history = trimHistoryToBudget(oldScript.history || []);
     }
 
     scripts[index] = script;
   } else {
     script.history = [];
     scripts.push(script);
+  }
+
+  if (estimateUserScriptsBytes(scripts) > getStorageQuotaBytes()) {
+    throw new Error('storageQuotaExceeded');
   }
 
   try {
@@ -100,26 +144,10 @@ export const saveScript = async (script: UserScript, skipAutoSync: boolean = fal
 const autoSyncScriptToGitHub = async (script: UserScript): Promise<void> => {
   try {
     const autoSyncEnabled = await getAutoSyncToGitHub();
-    if (!autoSyncEnabled) {
+    if (!autoSyncEnabled || !autoSyncHandler) {
       return;
     }
-
-    const { isGitHubAuthenticated } = await import('./githubAuth');
-    const isAuthenticated = await isGitHubAuthenticated();
-    if (!isAuthenticated) {
-      console.log('[ScriptService] GitHub not authenticated, skipping auto sync');
-      return;
-    }
-
-    const { ensureRepoExists, uploadSingleScript } = await import('./githubRepo');
-    await ensureRepoExists();
-    
-    const result = await uploadSingleScript({ name: script.name, code: script.code });
-    if (result.success) {
-      console.log(`[ScriptService] Auto synced script '${script.name}' to GitHub`);
-    } else {
-      console.warn(`[ScriptService] Failed to auto sync script '${script.name}':`, result.error);
-    }
+    await autoSyncHandler(script);
   } catch (error) {
     console.warn('[ScriptService] Auto sync to GitHub failed:', error);
   }
@@ -199,14 +227,127 @@ export const createScriptFromCode = (code: string, id?: string): UserScript => {
     name: meta.name || '无标题脚本',
     description: meta.description || '',
     version: meta.version || '0.1',
-    match: meta.match.length > 0 ? meta.match : ['*://*/*'],
+    match: meta.match.length > 0 ? meta.match : (meta.include.length > 0 ? [] : ['*://*/*']),
     exclude: meta.exclude,
     code: code,
     enabled: true,
-    runAt: (meta.runAt as UserScript['runAt']) || 'document-idle',
+    runAt: normalizeRunAt(meta.runAt),
     updatedAt: Date.now(),
-    history: []
+    history: [],
+    namespace: meta.namespace,
+    include: meta.include.length > 0 ? meta.include : undefined,
+    excludeMatch: meta.excludeMatch.length > 0 ? meta.excludeMatch : undefined,
+    grant: meta.grant.length > 0 ? meta.grant : undefined,
+    require: meta.require.length > 0 ? meta.require : undefined,
+    resource: meta.resource.length > 0 ? meta.resource : undefined,
+    connect: meta.connect.length > 0 ? meta.connect : undefined,
+    noFrames: meta.noFrames || false,
+    icon: meta.icon,
+    homepage: meta.homepage
   };
+};
+
+export interface NormalizedBackupScripts {
+  scripts: UserScript[];
+  skipped: number;
+}
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+  Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+const isStringArray = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every((item) => typeof item === 'string');
+
+function normalizeBackupScript(raw: unknown): UserScript | null {
+  if (!isPlainObject(raw)) return null;
+
+  const code = raw.code;
+  if (typeof code !== 'string' || !code.trim()) return null;
+  if (!validateScriptCode(code)) return null;
+
+  const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id : undefined;
+  const fallback = createScriptFromCode(code, id);
+
+  let name: string;
+  if (raw.name === undefined || raw.name === null) name = fallback.name;
+  else if (typeof raw.name === 'string') name = raw.name.trim() || fallback.name;
+  else return null;
+  if (!validateScriptName(name)) return null;
+
+  let match: string[];
+  if (raw.match === undefined || raw.match === null) match = fallback.match;
+  else if (isStringArray(raw.match)) match = [...raw.match];
+  else return null;
+
+  let enabled: boolean;
+  if (raw.enabled === undefined || raw.enabled === null) enabled = true;
+  else if (typeof raw.enabled === 'boolean') enabled = raw.enabled;
+  else return null;
+
+  const exclude = isStringArray(raw.exclude) ? [...raw.exclude] : fallback.exclude;
+  const include = raw.include === undefined || raw.include === null
+    ? fallback.include
+    : isStringArray(raw.include) ? raw.include : fallback.include;
+  const excludeMatch = raw.excludeMatch === undefined || raw.excludeMatch === null
+    ? fallback.excludeMatch
+    : isStringArray(raw.excludeMatch) ? raw.excludeMatch : fallback.excludeMatch;
+  const grant = raw.grant === undefined || raw.grant === null
+    ? fallback.grant
+    : isStringArray(raw.grant) ? raw.grant : fallback.grant;
+  const requireList = raw.require === undefined || raw.require === null
+    ? fallback.require
+    : isStringArray(raw.require) ? raw.require : fallback.require;
+  const connect = raw.connect === undefined || raw.connect === null
+    ? fallback.connect
+    : isStringArray(raw.connect) ? raw.connect : fallback.connect;
+  const resource = raw.resource === undefined || raw.resource === null
+    ? fallback.resource
+    : Array.isArray(raw.resource)
+      ? raw.resource
+          .filter(
+            (item): item is { name: string; url: string } =>
+              isPlainObject(item) && typeof item.name === 'string' && typeof item.url === 'string'
+          )
+          .map((item) => ({ name: item.name, url: item.url }))
+      : fallback.resource;
+
+  return {
+    ...fallback,
+    id: fallback.id,
+    name,
+    description: typeof raw.description === 'string' ? raw.description : fallback.description,
+    version: typeof raw.version === 'string' && raw.version.trim() ? raw.version : fallback.version,
+    match,
+    exclude,
+    code,
+    enabled,
+    runAt: typeof raw.runAt === 'string' ? normalizeRunAt(raw.runAt) : fallback.runAt,
+    updatedAt: Date.now(),
+    history: [],
+    namespace: typeof raw.namespace === 'string' ? raw.namespace : fallback.namespace,
+    include: include && include.length > 0 ? include : undefined,
+    excludeMatch: excludeMatch && excludeMatch.length > 0 ? excludeMatch : undefined,
+    grant: grant && grant.length > 0 ? grant : undefined,
+    require: requireList && requireList.length > 0 ? requireList : undefined,
+    resource: resource && resource.length > 0 ? resource : undefined,
+    connect: connect && connect.length > 0 ? connect : undefined,
+    noFrames: typeof raw.noFrames === 'boolean' ? raw.noFrames : fallback.noFrames,
+    icon: typeof raw.icon === 'string' ? raw.icon : fallback.icon,
+    homepage: typeof raw.homepage === 'string' ? raw.homepage : fallback.homepage
+  };
+}
+
+/** 校验备份 JSON 条目：缺失字段补默认值，类型非法或缺少 code 的条目跳过并计数。 */
+export const normalizeBackupScripts = (entries: unknown): NormalizedBackupScripts => {
+  if (!Array.isArray(entries)) return { scripts: [], skipped: 0 };
+  const scripts: UserScript[] = [];
+  let skipped = 0;
+  for (const raw of entries) {
+    const script = normalizeBackupScript(raw);
+    if (script) scripts.push(script);
+    else skipped += 1;
+  }
+  return { scripts, skipped };
 };
 
 export const exportScriptFile = (script: UserScript) => {
@@ -274,21 +415,61 @@ export const importScripts = async (file: File): Promise<number> => {
 
         if (file.name.endsWith('.json')) {
           const data = JSON.parse(content);
-          const scriptsToImport: UserScript[] = Array.isArray(data) ? data : (data.scripts || []);
-          
-          if (scriptsToImport.length > MAX_SCRIPT_COUNT) {
-            reject(new Error(`Too many scripts (max ${MAX_SCRIPT_COUNT})`));
-            return;
+          const entries = Array.isArray(data)
+            ? data
+            : isPlainObject(data) && Array.isArray(data.scripts)
+              ? data.scripts
+              : [];
+          const { scripts: importedScripts, skipped } = normalizeBackupScripts(entries);
+          if (skipped > 0) {
+            console.warn(`[ScriptService] Skipped ${skipped} invalid backup entries`);
           }
-          
-          for (const s of scriptsToImport) {
-            if (!s.id) s.id = Date.now().toString() + Math.random().toString().slice(2, 6);
-            s.updatedAt = Date.now();
-            await saveScript(s, true);
-            count++;
-          }
-          
-          if (count > 0) {
+
+          if (importedScripts.length > 0) {
+            const existing = await getScripts();
+            const merged: UserScript[] = existing.map((item) => ({
+              ...item,
+              history: item.history ? [...item.history] : []
+            }));
+            const now = Date.now();
+
+            for (const entry of importedScripts) {
+              const script: UserScript = { ...entry, updatedAt: now };
+              const index = merged.findIndex((item) => item.id === script.id);
+              if (index >= 0) {
+                const oldScript = merged[index];
+                if (oldScript.code !== script.code) {
+                  const historyEntry: ScriptVersion = {
+                    timestamp: oldScript.updatedAt || now,
+                    code: oldScript.code,
+                    version: oldScript.version
+                  };
+                  script.history = trimHistoryToBudget([historyEntry, ...(oldScript.history || [])]);
+                } else {
+                  script.history = trimHistoryToBudget(oldScript.history || []);
+                }
+                merged[index] = script;
+              } else {
+                script.history = [];
+                merged.push(script);
+              }
+            }
+
+            if (merged.length > MAX_SCRIPT_COUNT) {
+              throw new Error(`Too many scripts (max ${MAX_SCRIPT_COUNT})`);
+            }
+            if (estimateUserScriptsBytes(merged) > getStorageQuotaBytes()) {
+              throw new Error('storageQuotaExceeded');
+            }
+
+            try {
+              await chromeStorageSet({ user_scripts: merged });
+            } catch (error) {
+              console.error('[ScriptService] Failed to import scripts:', error);
+              throw new Error('Failed to save script');
+            }
+
+            count = importedScripts.length;
             autoSyncAllScriptsToGitHub().catch(err => {
               console.warn('[ScriptService] Auto sync all scripts to GitHub failed:', err);
             });
@@ -312,177 +493,11 @@ export const importScripts = async (file: File): Promise<number> => {
 const autoSyncAllScriptsToGitHub = async (): Promise<void> => {
   try {
     const autoSyncEnabled = await getAutoSyncToGitHub();
-    if (!autoSyncEnabled) {
+    if (!autoSyncEnabled || !autoSyncHandler) {
       return;
     }
-
-    const { isGitHubAuthenticated } = await import('./githubAuth');
-    const isAuthenticated = await isGitHubAuthenticated();
-    if (!isAuthenticated) {
-      console.log('[ScriptService] GitHub not authenticated, skipping auto sync');
-      return;
-    }
-
-    const { uploadAllScripts, ensureRepoExists } = await import('./githubRepo');
-    await ensureRepoExists();
-    
-    const result = await uploadAllScripts();
-    if (result.uploaded > 0) {
-      console.log(`[ScriptService] Auto synced ${result.uploaded} scripts to GitHub`);
-    }
-    if (result.errors.length > 0) {
-      console.warn('[ScriptService] Some scripts failed to sync:', result.errors);
-    }
+    await autoSyncHandler();
   } catch (error) {
     console.warn('[ScriptService] Auto sync all scripts to GitHub failed:', error);
-  }
-};
-
-export const getStoredApiKey = async (): Promise<string> => {
-  try {
-    const localResult = await chromeStorageGet<string>(['gemini_api_key']);
-    let encrypted = localResult.gemini_api_key || '';
-    if (!encrypted) {
-      const syncResult = await chromeStorageSyncGet<string>(['gemini_api_key']);
-      encrypted = syncResult.gemini_api_key || '';
-    }
-    if (encrypted) {
-      return await decryptText(encrypted);
-    }
-    return '';
-  } catch (error) {
-    console.error('[ScriptService] Failed to get API key:', error);
-    return '';
-  }
-};
-  
-export const setStoredApiKey = async (apiKey: string): Promise<void> => {
-  try {
-    const encrypted = apiKey ? await encryptText(apiKey) : '';
-    await chromeStorageSet({ gemini_api_key: encrypted });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set API key:', error);
-    throw new Error('Failed to save API key');
-  }
-};
-
-export const getStoredDeepSeekKey = async (): Promise<string> => {
-  try {
-    const localResult = await chromeStorageGet<string>(['deepseek_api_key']);
-    let encrypted = localResult.deepseek_api_key || '';
-    if (!encrypted) {
-      const syncResult = await chromeStorageSyncGet<string>(['deepseek_api_key']);
-      encrypted = syncResult.deepseek_api_key || '';
-    }
-    if (encrypted) {
-      return await decryptText(encrypted);
-    }
-    return '';
-  } catch (error) {
-    console.error('[ScriptService] Failed to get DeepSeek key:', error);
-    return '';
-  }
-};
-
-export const setStoredDeepSeekKey = async (apiKey: string): Promise<void> => {
-  try {
-    const encrypted = apiKey ? await encryptText(apiKey) : '';
-    await chromeStorageSet({ deepseek_api_key: encrypted });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set DeepSeek key:', error);
-    throw new Error('Failed to save DeepSeek key');
-  }
-};
-
-export const getStoredAIProvider = async (): Promise<AIProvider> => {
-  try {
-    const result = await chromeStorageGet<AIProvider>(['ai_provider']);
-    return result.ai_provider || AIProvider.GOOGLE;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get AI provider:', error);
-    return AIProvider.GOOGLE;
-  }
-};
-
-export const setStoredAIProvider = async (provider: AIProvider): Promise<void> => {
-  try {
-    await chromeStorageSet({ ai_provider: provider });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set AI provider:', error);
-    throw new Error('Failed to save AI provider');
-  }
-};
-
-export const getStoredLanguage = async (): Promise<Language> => {
-  try {
-    const result = await chromeStorageGet<Language>(['app_language']);
-    return result.app_language || Language.ZH_CN;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get language:', error);
-    return Language.ZH_CN;
-  }
-};
-
-export const setStoredLanguage = async (lang: Language): Promise<void> => {
-  try {
-    await chromeStorageSet({ app_language: lang });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set language:', error);
-    throw new Error('Failed to save language');
-  }
-};
-
-export const getAutoSyncToGitHub = async (): Promise<boolean> => {
-  try {
-    const result = await chromeStorageGet<boolean>(['auto_sync_github']);
-    const stored = result.auto_sync_github;
-    if (stored === undefined || stored === null) {
-      return true;
-    }
-    return stored;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get auto sync setting:', error);
-    return true;
-  }
-};
-
-export const setAutoSyncToGitHub = async (enabled: boolean): Promise<void> => {
-  try {
-    await chromeStorageSet({ auto_sync_github: enabled });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set auto sync setting:', error);
-    throw new Error('Failed to save auto sync setting');
-  }
-};
-
-export const getStoredCustomAIConfig = async (): Promise<CustomAIConfig> => {
-  try {
-    const localResult = await chromeStorageGet<CustomAIConfig>(['custom_ai_config']);
-    let config = localResult.custom_ai_config;
-    if (!config) {
-      const syncResult = await chromeStorageSyncGet<CustomAIConfig>(['custom_ai_config']);
-      config = syncResult.custom_ai_config;
-    }
-    const resolved = config ? { ...config } : { apiUrl: '', apiKey: '', model: '' };
-    if (resolved.apiKey) {
-      resolved.apiKey = await decryptText(resolved.apiKey);
-    }
-    return resolved;
-  } catch (error) {
-    console.error('[ScriptService] Failed to get custom AI config:', error);
-    return { apiUrl: '', apiKey: '', model: '' };
-  }
-};
-
-export const setStoredCustomAIConfig = async (config: CustomAIConfig): Promise<void> => {
-  try {
-    const encryptedConfig = {
-      ...config,
-      apiKey: config.apiKey ? await encryptText(config.apiKey) : ''
-    };
-    await chromeStorageSet({ custom_ai_config: encryptedConfig });
-  } catch (error) {
-    console.error('[ScriptService] Failed to set custom AI config:', error);
-    throw new Error('Failed to save custom AI config');
   }
 };

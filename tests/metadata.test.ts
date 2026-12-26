@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseScriptMetadata, hasValidMetadata, extractScriptName } from '../utils/metadata';
+import { parseScriptMetadata, hasValidMetadata, extractScriptName } from '../domain/metadata';
 
 describe('metadata utils', () => {
   describe('parseScriptMetadata', () => {
@@ -42,16 +42,19 @@ console.log('hello');`;
       expect(metadata.exclude).toHaveLength(1);
     });
 
-    it('should escape HTML in metadata', () => {
+    it('should keep raw metadata text without HTML escaping', () => {
       const code = `// ==UserScript==
-// @name <script>alert('xss')</script>
-// @description <b>bold</b>
+// @name A & B <script>alert('xss')</script>
+// @version 1.0 & beta
+// @description A & B <b>bold</b>
 // ==/UserScript==`;
 
       const metadata = parseScriptMetadata(code);
-      
-      expect(metadata.name).not.toContain('<script>');
-      expect(metadata.description).not.toContain('<b>');
+
+      expect(metadata.name).toBe("A & B <script>alert('xss')</script>");
+      expect(metadata.version).toBe('1.0 & beta');
+      expect(metadata.description).toBe('A & B <b>bold</b>');
+      expect(metadata.name).toContain('A & B');
     });
   });
 

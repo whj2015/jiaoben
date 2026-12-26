@@ -1,6 +1,6 @@
 import React from 'react';
 import { ViewState, GitHubUser } from '../types';
-import { ScrollText, FileCode2, Settings } from 'lucide-react';
+import { ScrollText, Settings, Plus } from 'lucide-react';
 import { useTranslation } from '../utils/i18n';
 import GitHubUserStatus from './GitHubUserStatus';
 
@@ -26,8 +26,9 @@ const Header: React.FC<HeaderProps> = ({ currentView, setView, gitHubUser, onGit
       
       <div className="flex items-center gap-3">
         <nav className="flex items-center bg-slate-100 p-1 rounded-lg border border-slate-200">
-          <button
+          <button type="button"
             onClick={() => setView(ViewState.LIST)}
+            aria-current={currentView === ViewState.LIST ? 'page' : undefined}
             className={`flex items-center justify-center w-8 h-8 rounded-md transition-all duration-200 ${
               currentView === ViewState.LIST 
                 ? 'bg-white text-indigo-600 shadow-sm font-medium' 
@@ -37,19 +38,21 @@ const Header: React.FC<HeaderProps> = ({ currentView, setView, gitHubUser, onGit
           >
             <ScrollText size={16} strokeWidth={2.5} />
           </button>
-          <button
+          <button type="button"
             onClick={() => setView(ViewState.EDITOR)}
-            className={`flex items-center justify-center w-8 h-8 rounded-md transition-all duration-200 ${
+            className={`flex items-center justify-center gap-1 h-8 px-2.5 rounded-md transition-all duration-200 text-xs font-semibold ${
               currentView === ViewState.EDITOR 
-                ? 'bg-white text-indigo-600 shadow-sm font-medium' 
-                : 'text-slate-500 hover:text-slate-700 hover:bg-slate-200/50'
+                ? 'bg-white text-indigo-600 shadow-sm' 
+                : 'bg-indigo-600 text-white hover:bg-indigo-700'
             }`}
             title={t('navNewScript')}
           >
-            <FileCode2 size={16} strokeWidth={2.5} />
+            <Plus size={16} strokeWidth={2.5} />
+            <span>{t('navNewScript')}</span>
           </button>
-          <button
+          <button type="button"
             onClick={() => setView(ViewState.SETTINGS)}
+            aria-current={currentView === ViewState.SETTINGS ? 'page' : undefined}
             className={`flex items-center justify-center w-8 h-8 rounded-md transition-all duration-200 ${
               currentView === ViewState.SETTINGS 
                 ? 'bg-white text-indigo-600 shadow-sm font-medium' 

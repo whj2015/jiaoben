@@ -9,7 +9,19 @@ export interface ProcessedDiffBlock {
   lines: DiffLine[];
 }
 
-function myersDiff(a: string[], b: string[]): Array<{ op: 'equal' | 'delete' | 'insert'; value: string }> {
+type DiffOp = { op: 'equal' | 'delete' | 'insert'; value: string };
+
+/** Myers trace 单元格预算；超过后降级为整段替换，避免大文件最坏情况耗尽内存。 */
+const MAX_MYERS_TRACE_CELLS = 1_000_000;
+
+function replaceRange(a: string[], b: string[]): DiffOp[] {
+  return [
+    ...a.map((line) => ({ op: 'delete' as const, value: line })),
+    ...b.map((line) => ({ op: 'insert' as const, value: line }))
+  ];
+}
+
+function myersDiff(a: string[], b: string[]): DiffOp[] {
   const n = a.length;
   const m = b.length;
   
@@ -18,12 +30,19 @@ function myersDiff(a: string[], b: string[]): Array<{ op: 'equal' | 'delete' | '
   if (m === 0) return a.map(line => ({ op: 'delete' as const, value: line }));
 
   const max = n + m;
-  const v: number[] = new Array(2 * max + 1);
+  const rowSize = 2 * max + 1;
+  if (rowSize > MAX_MYERS_TRACE_CELLS) {
+    return replaceRange(a, b);
+  }
+  const v: number[] = new Array(rowSize);
   const trace: number[][] = [];
   
   v[max + 1] = 0;
   
   for (let d = 0; d <= max; d++) {
+    if ((d + 1) * rowSize > MAX_MYERS_TRACE_CELLS) {
+      return replaceRange(a, b);
+    }
     trace.push([...v]);
     
     for (let k = -d; k <= d; k += 2) {
@@ -101,10 +120,38 @@ function backtrack(
 }
 
 export const diffLines = (text1: string, text2: string): DiffLine[] => {
+  if (text1 === '' && text2 === '') return [];
+
   const lines1 = text1.split('\n');
   const lines2 = text2.split('\n');
-  
-  const rawDiff = myersDiff(lines1, lines2);
+
+  // 公共前后缀裁剪：只对真正变化的中段运行 Myers，显著降低常见编辑的 trace 规模
+  let prefix = 0;
+  while (prefix < lines1.length && prefix < lines2.length && lines1[prefix] === lines2[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < lines1.length - prefix &&
+    suffix < lines2.length - prefix &&
+    lines1[lines1.length - 1 - suffix] === lines2[lines2.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const rawDiff: DiffOp[] = [];
+  for (let i = 0; i < prefix; i++) {
+    rawDiff.push({ op: 'equal', value: lines1[i] });
+  }
+  rawDiff.push(
+    ...myersDiff(
+      lines1.slice(prefix, lines1.length - suffix),
+      lines2.slice(prefix, lines2.length - suffix)
+    )
+  );
+  for (let i = lines1.length - suffix; i < lines1.length; i++) {
+    rawDiff.push({ op: 'equal', value: lines1[i] });
+  }
   
   const result: DiffLine[] = [];
   
@@ -195,8 +242,10 @@ export const processDiffWithContext = (diff: DiffLine[], contextLines = 3): Proc
   }
 
   if (unchangedCount > contextLines * 2 && blocks.length > 0) {
-    const preContext = currentChunk.slice(0, contextLines);
-    const collapsedLines = currentChunk.slice(contextLines);
+    // 尾部保留「postContext + 最后变更 + 后置上下文」，只折叠其后真正未变的尾部
+    const tailStart = currentChunk.length - unchangedCount;
+    const preContext = currentChunk.slice(0, tailStart + contextLines);
+    const collapsedLines = currentChunk.slice(tailStart + contextLines);
     
     if (preContext.length) blocks.push({ type: 'diff', lines: preContext });
     if (collapsedLines.length) blocks.push({ type: 'collapsed', lines: collapsedLines });

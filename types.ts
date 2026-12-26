@@ -1,3 +1,8 @@
+export interface ScriptResource {
+  name: string;
+  url: string;
+}
+
 export interface UserScript {
   id: string;
   name: string;
@@ -10,6 +15,16 @@ export interface UserScript {
   runAt: 'document-start' | 'document-end' | 'document-idle';
   updatedAt: number;
   history?: ScriptVersion[];
+  namespace?: string;
+  include?: string[];
+  excludeMatch?: string[];
+  grant?: string[];
+  require?: string[];
+  resource?: ScriptResource[];
+  connect?: string[];
+  noFrames?: boolean;
+  icon?: string;
+  homepage?: string;
 }
 
 export interface ScriptVersion {
@@ -32,7 +47,6 @@ export enum Language {
 }
 
 export enum AIProvider {
-  GOOGLE = 'GOOGLE',
   DEEPSEEK = 'DEEPSEEK',
   CUSTOM = 'CUSTOM'
 }
@@ -52,6 +66,22 @@ export interface ScriptMetadata {
   match: string[];
   exclude: string[];
   runAt?: string;
+  include: string[];
+  excludeMatch: string[];
+  grant: string[];
+  require: string[];
+  resource: ScriptResource[];
+  connect: string[];
+  noFrames?: boolean;
+  icon?: string;
+  icon64?: string;
+  homepage?: string;
+  supportURL?: string;
+  updateURL?: string;
+  downloadURL?: string;
+  license?: string;
+  localizedNames?: Record<string, string>;
+  localizedDescriptions?: Record<string, string>;
 }
 
 export interface TabInfo {
@@ -159,6 +189,10 @@ export interface AIGenerationStatus {
   scriptId: string | null;
   scriptName: string;
   progress: string;
+  /** 进度文案的 i18n key，存在时优先由表现层翻译 */
+  progressKey?: string;
+  /** 进度附加数值（如已生成行数） */
+  progressMeta?: number;
   generatedCode?: string;
   error?: string;
 }
@@ -169,9 +203,13 @@ export interface AIGenerationTask {
   scriptId: string | null;
   scriptName: string;
   progress: string;
+  progressKey?: string;
+  progressMeta?: number;
   generatedCode: string;
   error?: string;
   startTime: number;
+  /** 最近一次收到流式片段/进度的时间，用于 stale 超时判定 */
+  lastActivityAt?: number;
   requirement: string;
   currentCode?: string;
   contextUrl?: string;
